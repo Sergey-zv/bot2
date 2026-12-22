@@ -1,0 +1,22 @@
+﻿# --- Python / env
+.venv/
+__pycache__/
+*.py[cod]
+torchinductor_Andromeda/
+
+# --- Рабочие/большие каталоги (не нужны для запуска бота)
+analysis/
+runs/
+dataset/
+video/
+logs/
+dist/
+legacy/
+
+# --- Логи (в т.ч. nav-фото) профиля
+profiles/*/logs/
+*.log
+
+# --- прочее
+*.tmp
+*.bak

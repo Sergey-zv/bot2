@@ -1,0 +1,83 @@
+{
+ "v0": {
+  "episodes": [
+   {
+    "start_frame": 636,
+    "end_frame": 646,
+    "start_s": 29.92,
+    "end_s": 30.4,
+    "max_score": 0.653
+   },
+   {
+    "start_frame": 1347,
+    "end_frame": 1355,
+    "start_s": 63.38,
+    "end_s": 63.76,
+    "max_score": 0.693
+   }
+  ],
+  "max_score_far_outside": 0.279,
+  "threshold": 0.4
+ },
+ "v1": {
+  "episodes": [
+   {
+    "start_frame": 496,
+    "end_frame": 503,
+    "start_s": 23.61,
+    "end_s": 23.94,
+    "max_score": 0.711
+   },
+   {
+    "start_frame": 1057,
+    "end_frame": 1066,
+    "start_s": 50.32,
+    "end_s": 50.75,
+    "max_score": 0.666
+   },
+   {
+    "start_frame": 1613,
+    "end_frame": 1619,
+    "start_s": 76.79,
+    "end_s": 77.07,
+    "max_score": 0.621
+   },
+   {
+    "start_frame": 2247,
+    "end_frame": 2267,
+    "start_s": 106.97,
+    "end_s": 107.92,
+    "max_score": 0.689
+   }
+  ],
+  "max_score_far_outside": 0.326,
+  "threshold": 0.4
+ },
+ "v2": {
+  "episodes": [
+   {
+    "start_frame": 491,
+    "end_frame": 515,
+    "start_s": 23.41,
+    "end_s": 24.56,
+    "max_score": 0.677
+   },
+   {
+    "start_frame": 1075,
+    "end_frame": 1086,
+    "start_s": 51.26,
+    "end_s": 51.79,
+    "max_score": 0.676
+   },
+   {
+    "start_frame": 1686,
+    "end_frame": 1691,
+    "start_s": 80.4,
+    "end_s": 80.64,
+    "max_score": 0.677
+   }
+  ],
+  "max_score_far_outside": 0.288,
+  "threshold": 0.4
+ }
+}

@@ -1,0 +1,1477 @@
+{
+  "split": "val",
+  "images": 218,
+  "positives": 143,
+  "template_threshold": 0.62,
+  "yolo_confidence": 0.5,
+  "metrics": {
+    "template": {
+      "tp": 143,
+      "fp": 0,
+      "fn": 0,
+      "tn": 75,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "accuracy": 1.0
+    },
+    "yolo": {
+      "tp": 113,
+      "fp": 0,
+      "fn": 30,
+      "tn": 75,
+      "precision": 1.0,
+      "recall": 0.7902,
+      "f1": 0.8828,
+      "accuracy": 0.8624
+    },
+    "combined": {
+      "tp": 143,
+      "fp": 0,
+      "fn": 0,
+      "tn": 75,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "accuracy": 1.0
+    }
+  },
+  "errors": {
+    "template_fp": [],
+    "template_fn": [],
+    "yolo_fp": [],
+    "yolo_fn": [
+      [
+        "v2_f00152.jpg",
+        0.459
+      ],
+      [
+        "v2_f00184.jpg",
+        0.382
+      ],
+      [
+        "v2_f00208.jpg",
+        0.218
+      ],
+      [
+        "v2_f00220.jpg",
+        0.487
+      ],
+      [
+        "v2_f00224.jpg",
+        0.301
+      ],
+      [
+        "v2_f00300.jpg",
+        0.357
+      ],
+      [
+        "v2_f00308.jpg",
+        0.283
+      ],
+      [
+        "v2_f00324.jpg",
+        0.146
+      ],
+      [
+        "v2_f00348.jpg",
+        0.0
+      ],
+      [
+        "v2_f00780.jpg",
+        0.33
+      ],
+      [
+        "v2_f00788.jpg",
+        0.35
+      ],
+      [
+        "v2_f00792.jpg",
+        0.491
+      ],
+      [
+        "v2_f00800.jpg",
+        0.449
+      ],
+      [
+        "v2_f00808.jpg",
+        0.267
+      ],
+      [
+        "v2_f00844.jpg",
+        0.451
+      ],
+      [
+        "v2_f00896.jpg",
+        0.33
+      ],
+      [
+        "v2_f01012.jpg",
+        0.397
+      ],
+      [
+        "v2_f01380.jpg",
+        0.0
+      ],
+      [
+        "v2_f01384.jpg",
+        0.147
+      ],
+      [
+        "v2_f01404.jpg",
+        0.344
+      ],
+      [
+        "v2_f01416.jpg",
+        0.44
+      ],
+      [
+        "v2_f01424.jpg",
+        0.298
+      ],
+      [
+        "v2_f01576.jpg",
+        0.407
+      ],
+      [
+        "v2_f01580.jpg",
+        0.474
+      ],
+      [
+        "v2_f01584.jpg",
+        0.44
+      ],
+      [
+        "v2_f01604.jpg",
+        0.445
+      ],
+      [
+        "v2_f01608.jpg",
+        0.494
+      ],
+      [
+        "v2_f01616.jpg",
+        0.167
+      ],
+      [
+        "v2_f01620.jpg",
+        0.303
+      ],
+      [
+        "v2_f01624.jpg",
+        0.475
+      ]
+    ]
+  },
+  "predictions": [
+    {
+      "name": "v2_f00000.jpg",
+      "gt": false,
+      "template_score": 0.3886,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00016.jpg",
+      "gt": false,
+      "template_score": 0.3797,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00032.jpg",
+      "gt": false,
+      "template_score": 0.363,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00048.jpg",
+      "gt": false,
+      "template_score": 0.4091,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00064.jpg",
+      "gt": false,
+      "template_score": 0.42,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00080.jpg",
+      "gt": false,
+      "template_score": 0.4108,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00096.jpg",
+      "gt": false,
+      "template_score": 0.4227,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00112.jpg",
+      "gt": false,
+      "template_score": 0.3956,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00128.jpg",
+      "gt": false,
+      "template_score": 0.4062,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00144.jpg",
+      "gt": true,
+      "template_score": 0.7168,
+      "yolo_conf": 0.6979
+    },
+    {
+      "name": "v2_f00148.jpg",
+      "gt": true,
+      "template_score": 0.7145,
+      "yolo_conf": 0.7972
+    },
+    {
+      "name": "v2_f00152.jpg",
+      "gt": true,
+      "template_score": 0.732,
+      "yolo_conf": 0.4591
+    },
+    {
+      "name": "v2_f00156.jpg",
+      "gt": true,
+      "template_score": 0.7344,
+      "yolo_conf": 0.784
+    },
+    {
+      "name": "v2_f00160.jpg",
+      "gt": true,
+      "template_score": 0.7299,
+      "yolo_conf": 0.7791
+    },
+    {
+      "name": "v2_f00164.jpg",
+      "gt": true,
+      "template_score": 0.7273,
+      "yolo_conf": 0.8003
+    },
+    {
+      "name": "v2_f00168.jpg",
+      "gt": true,
+      "template_score": 0.734,
+      "yolo_conf": 0.6381
+    },
+    {
+      "name": "v2_f00172.jpg",
+      "gt": true,
+      "template_score": 0.7263,
+      "yolo_conf": 0.7784
+    },
+    {
+      "name": "v2_f00176.jpg",
+      "gt": true,
+      "template_score": 0.7392,
+      "yolo_conf": 0.7638
+    },
+    {
+      "name": "v2_f00180.jpg",
+      "gt": true,
+      "template_score": 0.7311,
+      "yolo_conf": 0.5002
+    },
+    {
+      "name": "v2_f00184.jpg",
+      "gt": true,
+      "template_score": 0.7229,
+      "yolo_conf": 0.3816
+    },
+    {
+      "name": "v2_f00188.jpg",
+      "gt": true,
+      "template_score": 0.7449,
+      "yolo_conf": 0.5329
+    },
+    {
+      "name": "v2_f00192.jpg",
+      "gt": true,
+      "template_score": 0.7335,
+      "yolo_conf": 0.6382
+    },
+    {
+      "name": "v2_f00196.jpg",
+      "gt": true,
+      "template_score": 0.7305,
+      "yolo_conf": 0.612
+    },
+    {
+      "name": "v2_f00200.jpg",
+      "gt": true,
+      "template_score": 0.7309,
+      "yolo_conf": 0.607
+    },
+    {
+      "name": "v2_f00204.jpg",
+      "gt": true,
+      "template_score": 0.738,
+      "yolo_conf": 0.693
+    },
+    {
+      "name": "v2_f00208.jpg",
+      "gt": true,
+      "template_score": 0.7678,
+      "yolo_conf": 0.2179
+    },
+    {
+      "name": "v2_f00212.jpg",
+      "gt": true,
+      "template_score": 0.753,
+      "yolo_conf": 0.5251
+    },
+    {
+      "name": "v2_f00216.jpg",
+      "gt": true,
+      "template_score": 0.7487,
+      "yolo_conf": 0.6827
+    },
+    {
+      "name": "v2_f00220.jpg",
+      "gt": true,
+      "template_score": 0.7378,
+      "yolo_conf": 0.4874
+    },
+    {
+      "name": "v2_f00224.jpg",
+      "gt": true,
+      "template_score": 0.7382,
+      "yolo_conf": 0.3013
+    },
+    {
+      "name": "v2_f00228.jpg",
+      "gt": true,
+      "template_score": 0.7329,
+      "yolo_conf": 0.5557
+    },
+    {
+      "name": "v2_f00232.jpg",
+      "gt": true,
+      "template_score": 0.7387,
+      "yolo_conf": 0.5673
+    },
+    {
+      "name": "v2_f00236.jpg",
+      "gt": true,
+      "template_score": 0.7298,
+      "yolo_conf": 0.6486
+    },
+    {
+      "name": "v2_f00240.jpg",
+      "gt": true,
+      "template_score": 0.7268,
+      "yolo_conf": 0.5623
+    },
+    {
+      "name": "v2_f00244.jpg",
+      "gt": true,
+      "template_score": 0.7254,
+      "yolo_conf": 0.7085
+    },
+    {
+      "name": "v2_f00248.jpg",
+      "gt": true,
+      "template_score": 0.7247,
+      "yolo_conf": 0.7034
+    },
+    {
+      "name": "v2_f00252.jpg",
+      "gt": true,
+      "template_score": 0.7248,
+      "yolo_conf": 0.5826
+    },
+    {
+      "name": "v2_f00256.jpg",
+      "gt": true,
+      "template_score": 0.7247,
+      "yolo_conf": 0.5844
+    },
+    {
+      "name": "v2_f00260.jpg",
+      "gt": true,
+      "template_score": 0.7251,
+      "yolo_conf": 0.5906
+    },
+    {
+      "name": "v2_f00264.jpg",
+      "gt": true,
+      "template_score": 0.7212,
+      "yolo_conf": 0.7601
+    },
+    {
+      "name": "v2_f00268.jpg",
+      "gt": true,
+      "template_score": 0.7201,
+      "yolo_conf": 0.7066
+    },
+    {
+      "name": "v2_f00272.jpg",
+      "gt": true,
+      "template_score": 0.7405,
+      "yolo_conf": 0.7447
+    },
+    {
+      "name": "v2_f00288.jpg",
+      "gt": true,
+      "template_score": 0.7266,
+      "yolo_conf": 0.614
+    },
+    {
+      "name": "v2_f00292.jpg",
+      "gt": true,
+      "template_score": 0.7272,
+      "yolo_conf": 0.5796
+    },
+    {
+      "name": "v2_f00296.jpg",
+      "gt": true,
+      "template_score": 0.7093,
+      "yolo_conf": 0.6299
+    },
+    {
+      "name": "v2_f00300.jpg",
+      "gt": true,
+      "template_score": 0.7962,
+      "yolo_conf": 0.3574
+    },
+    {
+      "name": "v2_f00304.jpg",
+      "gt": true,
+      "template_score": 0.7521,
+      "yolo_conf": 0.6023
+    },
+    {
+      "name": "v2_f00308.jpg",
+      "gt": true,
+      "template_score": 0.7518,
+      "yolo_conf": 0.2831
+    },
+    {
+      "name": "v2_f00312.jpg",
+      "gt": true,
+      "template_score": 0.6887,
+      "yolo_conf": 0.6112
+    },
+    {
+      "name": "v2_f00316.jpg",
+      "gt": true,
+      "template_score": 0.7446,
+      "yolo_conf": 0.723
+    },
+    {
+      "name": "v2_f00320.jpg",
+      "gt": true,
+      "template_score": 0.7769,
+      "yolo_conf": 0.5915
+    },
+    {
+      "name": "v2_f00324.jpg",
+      "gt": true,
+      "template_score": 0.7636,
+      "yolo_conf": 0.1462
+    },
+    {
+      "name": "v2_f00328.jpg",
+      "gt": true,
+      "template_score": 0.7193,
+      "yolo_conf": 0.684
+    },
+    {
+      "name": "v2_f00332.jpg",
+      "gt": true,
+      "template_score": 0.7614,
+      "yolo_conf": 0.6523
+    },
+    {
+      "name": "v2_f00336.jpg",
+      "gt": true,
+      "template_score": 0.7493,
+      "yolo_conf": 0.5258
+    },
+    {
+      "name": "v2_f00340.jpg",
+      "gt": true,
+      "template_score": 0.7458,
+      "yolo_conf": 0.7302
+    },
+    {
+      "name": "v2_f00344.jpg",
+      "gt": true,
+      "template_score": 0.7452,
+      "yolo_conf": 0.6953
+    },
+    {
+      "name": "v2_f00348.jpg",
+      "gt": true,
+      "template_score": 0.7865,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00368.jpg",
+      "gt": false,
+      "template_score": 0.379,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00384.jpg",
+      "gt": false,
+      "template_score": 0.3804,
+      "yolo_conf": 0.4458
+    },
+    {
+      "name": "v2_f00400.jpg",
+      "gt": false,
+      "template_score": 0.4008,
+      "yolo_conf": 0.3324
+    },
+    {
+      "name": "v2_f00416.jpg",
+      "gt": false,
+      "template_score": 0.4167,
+      "yolo_conf": 0.1688
+    },
+    {
+      "name": "v2_f00432.jpg",
+      "gt": false,
+      "template_score": 0.3915,
+      "yolo_conf": 0.4008
+    },
+    {
+      "name": "v2_f00448.jpg",
+      "gt": false,
+      "template_score": 0.3954,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00464.jpg",
+      "gt": false,
+      "template_score": 0.4192,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00480.jpg",
+      "gt": false,
+      "template_score": 0.4039,
+      "yolo_conf": 0.0638
+    },
+    {
+      "name": "v2_f00496.jpg",
+      "gt": false,
+      "template_score": 0.4239,
+      "yolo_conf": 0.1741
+    },
+    {
+      "name": "v2_f00512.jpg",
+      "gt": false,
+      "template_score": 0.4235,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00528.jpg",
+      "gt": false,
+      "template_score": 0.4308,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00544.jpg",
+      "gt": false,
+      "template_score": 0.4469,
+      "yolo_conf": 0.1199
+    },
+    {
+      "name": "v2_f00560.jpg",
+      "gt": false,
+      "template_score": 0.4088,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00576.jpg",
+      "gt": false,
+      "template_score": 0.3659,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00592.jpg",
+      "gt": false,
+      "template_score": 0.351,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00608.jpg",
+      "gt": false,
+      "template_score": 0.3329,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00624.jpg",
+      "gt": false,
+      "template_score": 0.3647,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00640.jpg",
+      "gt": false,
+      "template_score": 0.3357,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00656.jpg",
+      "gt": false,
+      "template_score": 0.413,
+      "yolo_conf": 0.0564
+    },
+    {
+      "name": "v2_f00672.jpg",
+      "gt": false,
+      "template_score": 0.4407,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00688.jpg",
+      "gt": false,
+      "template_score": 0.4126,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00704.jpg",
+      "gt": false,
+      "template_score": 0.4128,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f00728.jpg",
+      "gt": true,
+      "template_score": 0.7191,
+      "yolo_conf": 0.8263
+    },
+    {
+      "name": "v2_f00732.jpg",
+      "gt": true,
+      "template_score": 0.7252,
+      "yolo_conf": 0.7077
+    },
+    {
+      "name": "v2_f00736.jpg",
+      "gt": true,
+      "template_score": 0.721,
+      "yolo_conf": 0.8925
+    },
+    {
+      "name": "v2_f00740.jpg",
+      "gt": true,
+      "template_score": 0.7237,
+      "yolo_conf": 0.7373
+    },
+    {
+      "name": "v2_f00744.jpg",
+      "gt": true,
+      "template_score": 0.7303,
+      "yolo_conf": 0.7378
+    },
+    {
+      "name": "v2_f00748.jpg",
+      "gt": true,
+      "template_score": 0.7252,
+      "yolo_conf": 0.5481
+    },
+    {
+      "name": "v2_f00752.jpg",
+      "gt": true,
+      "template_score": 0.733,
+      "yolo_conf": 0.8884
+    },
+    {
+      "name": "v2_f00756.jpg",
+      "gt": true,
+      "template_score": 0.7397,
+      "yolo_conf": 0.8863
+    },
+    {
+      "name": "v2_f00760.jpg",
+      "gt": true,
+      "template_score": 0.735,
+      "yolo_conf": 0.866
+    },
+    {
+      "name": "v2_f00764.jpg",
+      "gt": true,
+      "template_score": 0.7289,
+      "yolo_conf": 0.5984
+    },
+    {
+      "name": "v2_f00768.jpg",
+      "gt": true,
+      "template_score": 0.7272,
+      "yolo_conf": 0.7607
+    },
+    {
+      "name": "v2_f00772.jpg",
+      "gt": true,
+      "template_score": 0.7372,
+      "yolo_conf": 0.7658
+    },
+    {
+      "name": "v2_f00776.jpg",
+      "gt": true,
+      "template_score": 0.7276,
+      "yolo_conf": 0.8206
+    },
+    {
+      "name": "v2_f00780.jpg",
+      "gt": true,
+      "template_score": 0.7325,
+      "yolo_conf": 0.3302
+    },
+    {
+      "name": "v2_f00784.jpg",
+      "gt": true,
+      "template_score": 0.7354,
+      "yolo_conf": 0.503
+    },
+    {
+      "name": "v2_f00788.jpg",
+      "gt": true,
+      "template_score": 0.776,
+      "yolo_conf": 0.3502
+    },
+    {
+      "name": "v2_f00792.jpg",
+      "gt": true,
+      "template_score": 0.7477,
+      "yolo_conf": 0.4915
+    },
+    {
+      "name": "v2_f00796.jpg",
+      "gt": true,
+      "template_score": 0.7401,
+      "yolo_conf": 0.895
+    },
+    {
+      "name": "v2_f00800.jpg",
+      "gt": true,
+      "template_score": 0.7348,
+      "yolo_conf": 0.4492
+    },
+    {
+      "name": "v2_f00804.jpg",
+      "gt": true,
+      "template_score": 0.7403,
+      "yolo_conf": 0.5567
+    },
+    {
+      "name": "v2_f00808.jpg",
+      "gt": true,
+      "template_score": 0.747,
+      "yolo_conf": 0.2675
+    },
+    {
+      "name": "v2_f00812.jpg",
+      "gt": true,
+      "template_score": 0.7542,
+      "yolo_conf": 0.5312
+    },
+    {
+      "name": "v2_f00816.jpg",
+      "gt": true,
+      "template_score": 0.7578,
+      "yolo_conf": 0.6569
+    },
+    {
+      "name": "v2_f00820.jpg",
+      "gt": true,
+      "template_score": 0.7782,
+      "yolo_conf": 0.7524
+    },
+    {
+      "name": "v2_f00824.jpg",
+      "gt": true,
+      "template_score": 0.712,
+      "yolo_conf": 0.7624
+    },
+    {
+      "name": "v2_f00828.jpg",
+      "gt": true,
+      "template_score": 0.7491,
+      "yolo_conf": 0.8447
+    },
+    {
+      "name": "v2_f00832.jpg",
+      "gt": true,
+      "template_score": 0.753,
+      "yolo_conf": 0.7743
+    },
+    {
+      "name": "v2_f00836.jpg",
+      "gt": true,
+      "template_score": 0.7528,
+      "yolo_conf": 0.6914
+    },
+    {
+      "name": "v2_f00840.jpg",
+      "gt": true,
+      "template_score": 0.762,
+      "yolo_conf": 0.5532
+    },
+    {
+      "name": "v2_f00844.jpg",
+      "gt": true,
+      "template_score": 0.7604,
+      "yolo_conf": 0.4509
+    },
+    {
+      "name": "v2_f00848.jpg",
+      "gt": true,
+      "template_score": 0.7482,
+      "yolo_conf": 0.6923
+    },
+    {
+      "name": "v2_f00852.jpg",
+      "gt": true,
+      "template_score": 0.7567,
+      "yolo_conf": 0.5559
+    },
+    {
+      "name": "v2_f00856.jpg",
+      "gt": true,
+      "template_score": 0.7561,
+      "yolo_conf": 0.5833
+    },
+    {
+      "name": "v2_f00860.jpg",
+      "gt": true,
+      "template_score": 0.7604,
+      "yolo_conf": 0.5865
+    },
+    {
+      "name": "v2_f00864.jpg",
+      "gt": true,
+      "template_score": 0.7544,
+      "yolo_conf": 0.7079
+    },
+    {
+      "name": "v2_f00868.jpg",
+      "gt": true,
+      "template_score": 0.746,
+      "yolo_conf": 0.7372
+    },
+    {
+      "name": "v2_f00872.jpg",
+      "gt": true,
+      "template_score": 0.7464,
+      "yolo_conf": 0.6822
+    },
+    {
+      "name": "v2_f00876.jpg",
+      "gt": true,
+      "template_score": 0.7401,
+      "yolo_conf": 0.5205
+    },
+    {
+      "name": "v2_f00880.jpg",
+      "gt": true,
+      "template_score": 0.7733,
+      "yolo_conf": 0.6628
+    },
+    {
+      "name": "v2_f00884.jpg",
+      "gt": true,
+      "template_score": 0.7492,
+      "yolo_conf": 0.6899
+    },
+    {
+      "name": "v2_f00888.jpg",
+      "gt": true,
+      "template_score": 0.7446,
+      "yolo_conf": 0.7396
+    },
+    {
+      "name": "v2_f00892.jpg",
+      "gt": true,
+      "template_score": 0.7426,
+      "yolo_conf": 0.5958
+    },
+    {
+      "name": "v2_f00896.jpg",
+      "gt": true,
+      "template_score": 0.7789,
+      "yolo_conf": 0.3295
+    },
+    {
+      "name": "v2_f00900.jpg",
+      "gt": true,
+      "template_score": 0.7403,
+      "yolo_conf": 0.753
+    },
+    {
+      "name": "v2_f00904.jpg",
+      "gt": true,
+      "template_score": 0.7364,
+      "yolo_conf": 0.7058
+    },
+    {
+      "name": "v2_f00908.jpg",
+      "gt": true,
+      "template_score": 0.7395,
+      "yolo_conf": 0.73
+    },
+    {
+      "name": "v2_f00912.jpg",
+      "gt": true,
+      "template_score": 0.7251,
+      "yolo_conf": 0.7862
+    },
+    {
+      "name": "v2_f00916.jpg",
+      "gt": true,
+      "template_score": 0.7495,
+      "yolo_conf": 0.8222
+    },
+    {
+      "name": "v2_f00920.jpg",
+      "gt": true,
+      "template_score": 0.752,
+      "yolo_conf": 0.5486
+    },
+    {
+      "name": "v2_f00944.jpg",
+      "gt": false,
+      "template_score": 0.3885,
+      "yolo_conf": 0.3168
+    },
+    {
+      "name": "v2_f00960.jpg",
+      "gt": false,
+      "template_score": 0.4083,
+      "yolo_conf": 0.5575
+    },
+    {
+      "name": "v2_f00972.jpg",
+      "gt": true,
+      "template_score": 0.7124,
+      "yolo_conf": 0.7225
+    },
+    {
+      "name": "v2_f00976.jpg",
+      "gt": true,
+      "template_score": 0.7517,
+      "yolo_conf": 0.675
+    },
+    {
+      "name": "v2_f00980.jpg",
+      "gt": true,
+      "template_score": 0.7587,
+      "yolo_conf": 0.5789
+    },
+    {
+      "name": "v2_f00984.jpg",
+      "gt": true,
+      "template_score": 0.7616,
+      "yolo_conf": 0.6282
+    },
+    {
+      "name": "v2_f00988.jpg",
+      "gt": true,
+      "template_score": 0.7677,
+      "yolo_conf": 0.6195
+    },
+    {
+      "name": "v2_f00992.jpg",
+      "gt": true,
+      "template_score": 0.774,
+      "yolo_conf": 0.5812
+    },
+    {
+      "name": "v2_f00996.jpg",
+      "gt": true,
+      "template_score": 0.772,
+      "yolo_conf": 0.62
+    },
+    {
+      "name": "v2_f01000.jpg",
+      "gt": true,
+      "template_score": 0.7745,
+      "yolo_conf": 0.524
+    },
+    {
+      "name": "v2_f01004.jpg",
+      "gt": true,
+      "template_score": 0.7732,
+      "yolo_conf": 0.5447
+    },
+    {
+      "name": "v2_f01008.jpg",
+      "gt": true,
+      "template_score": 0.773,
+      "yolo_conf": 0.7114
+    },
+    {
+      "name": "v2_f01012.jpg",
+      "gt": true,
+      "template_score": 0.7588,
+      "yolo_conf": 0.3965
+    },
+    {
+      "name": "v2_f01016.jpg",
+      "gt": true,
+      "template_score": 0.7338,
+      "yolo_conf": 0.5699
+    },
+    {
+      "name": "v2_f01020.jpg",
+      "gt": true,
+      "template_score": 0.7344,
+      "yolo_conf": 0.61
+    },
+    {
+      "name": "v2_f01024.jpg",
+      "gt": true,
+      "template_score": 0.7291,
+      "yolo_conf": 0.8655
+    },
+    {
+      "name": "v2_f01028.jpg",
+      "gt": true,
+      "template_score": 0.7276,
+      "yolo_conf": 0.8868
+    },
+    {
+      "name": "v2_f01040.jpg",
+      "gt": false,
+      "template_score": 0.4111,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01056.jpg",
+      "gt": false,
+      "template_score": 0.4105,
+      "yolo_conf": 0.1073
+    },
+    {
+      "name": "v2_f01072.jpg",
+      "gt": false,
+      "template_score": 0.3918,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01088.jpg",
+      "gt": false,
+      "template_score": 0.4132,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01104.jpg",
+      "gt": false,
+      "template_score": 0.4275,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01120.jpg",
+      "gt": false,
+      "template_score": 0.4349,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01136.jpg",
+      "gt": false,
+      "template_score": 0.4126,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01152.jpg",
+      "gt": false,
+      "template_score": 0.3725,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01168.jpg",
+      "gt": false,
+      "template_score": 0.3315,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01184.jpg",
+      "gt": false,
+      "template_score": 0.3718,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01200.jpg",
+      "gt": false,
+      "template_score": 0.3504,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01216.jpg",
+      "gt": false,
+      "template_score": 0.3989,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01232.jpg",
+      "gt": false,
+      "template_score": 0.3791,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01248.jpg",
+      "gt": false,
+      "template_score": 0.3706,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01264.jpg",
+      "gt": false,
+      "template_score": 0.3991,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01280.jpg",
+      "gt": false,
+      "template_score": 0.3959,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01296.jpg",
+      "gt": false,
+      "template_score": 0.4316,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01312.jpg",
+      "gt": false,
+      "template_score": 0.3908,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01328.jpg",
+      "gt": false,
+      "template_score": 0.4205,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01344.jpg",
+      "gt": false,
+      "template_score": 0.3951,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01360.jpg",
+      "gt": false,
+      "template_score": 0.4327,
+      "yolo_conf": 0.0668
+    },
+    {
+      "name": "v2_f01368.jpg",
+      "gt": true,
+      "template_score": 0.7235,
+      "yolo_conf": 0.5214
+    },
+    {
+      "name": "v2_f01372.jpg",
+      "gt": true,
+      "template_score": 0.7349,
+      "yolo_conf": 0.7173
+    },
+    {
+      "name": "v2_f01376.jpg",
+      "gt": true,
+      "template_score": 0.7378,
+      "yolo_conf": 0.7915
+    },
+    {
+      "name": "v2_f01380.jpg",
+      "gt": true,
+      "template_score": 0.7963,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01384.jpg",
+      "gt": true,
+      "template_score": 0.7531,
+      "yolo_conf": 0.1469
+    },
+    {
+      "name": "v2_f01388.jpg",
+      "gt": true,
+      "template_score": 0.6988,
+      "yolo_conf": 0.6522
+    },
+    {
+      "name": "v2_f01392.jpg",
+      "gt": true,
+      "template_score": 0.7575,
+      "yolo_conf": 0.55
+    },
+    {
+      "name": "v2_f01396.jpg",
+      "gt": true,
+      "template_score": 0.7982,
+      "yolo_conf": 0.7663
+    },
+    {
+      "name": "v2_f01400.jpg",
+      "gt": true,
+      "template_score": 0.7811,
+      "yolo_conf": 0.5548
+    },
+    {
+      "name": "v2_f01404.jpg",
+      "gt": true,
+      "template_score": 0.6932,
+      "yolo_conf": 0.3443
+    },
+    {
+      "name": "v2_f01408.jpg",
+      "gt": true,
+      "template_score": 0.8421,
+      "yolo_conf": 0.6242
+    },
+    {
+      "name": "v2_f01412.jpg",
+      "gt": true,
+      "template_score": 0.8082,
+      "yolo_conf": 0.657
+    },
+    {
+      "name": "v2_f01416.jpg",
+      "gt": true,
+      "template_score": 0.7992,
+      "yolo_conf": 0.4397
+    },
+    {
+      "name": "v2_f01420.jpg",
+      "gt": true,
+      "template_score": 0.7644,
+      "yolo_conf": 0.6884
+    },
+    {
+      "name": "v2_f01424.jpg",
+      "gt": true,
+      "template_score": 0.7701,
+      "yolo_conf": 0.2981
+    },
+    {
+      "name": "v2_f01440.jpg",
+      "gt": false,
+      "template_score": 0.3829,
+      "yolo_conf": 0.1254
+    },
+    {
+      "name": "v2_f01456.jpg",
+      "gt": false,
+      "template_score": 0.3952,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01472.jpg",
+      "gt": false,
+      "template_score": 0.3862,
+      "yolo_conf": 0.5292
+    },
+    {
+      "name": "v2_f01488.jpg",
+      "gt": false,
+      "template_score": 0.3681,
+      "yolo_conf": 0.6436
+    },
+    {
+      "name": "v2_f01504.jpg",
+      "gt": false,
+      "template_score": 0.3765,
+      "yolo_conf": 0.4013
+    },
+    {
+      "name": "v2_f01520.jpg",
+      "gt": false,
+      "template_score": 0.4407,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01536.jpg",
+      "gt": false,
+      "template_score": 0.4388,
+      "yolo_conf": 0.2732
+    },
+    {
+      "name": "v2_f01552.jpg",
+      "gt": false,
+      "template_score": 0.4172,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01568.jpg",
+      "gt": false,
+      "template_score": 0.4135,
+      "yolo_conf": 0.167
+    },
+    {
+      "name": "v2_f01576.jpg",
+      "gt": true,
+      "template_score": 0.745,
+      "yolo_conf": 0.4075
+    },
+    {
+      "name": "v2_f01580.jpg",
+      "gt": true,
+      "template_score": 0.7474,
+      "yolo_conf": 0.4735
+    },
+    {
+      "name": "v2_f01584.jpg",
+      "gt": true,
+      "template_score": 0.7388,
+      "yolo_conf": 0.4402
+    },
+    {
+      "name": "v2_f01588.jpg",
+      "gt": true,
+      "template_score": 0.7264,
+      "yolo_conf": 0.5377
+    },
+    {
+      "name": "v2_f01592.jpg",
+      "gt": true,
+      "template_score": 0.7204,
+      "yolo_conf": 0.5145
+    },
+    {
+      "name": "v2_f01596.jpg",
+      "gt": true,
+      "template_score": 0.7307,
+      "yolo_conf": 0.6778
+    },
+    {
+      "name": "v2_f01600.jpg",
+      "gt": true,
+      "template_score": 0.7505,
+      "yolo_conf": 0.6414
+    },
+    {
+      "name": "v2_f01604.jpg",
+      "gt": true,
+      "template_score": 0.7551,
+      "yolo_conf": 0.4455
+    },
+    {
+      "name": "v2_f01608.jpg",
+      "gt": true,
+      "template_score": 0.7516,
+      "yolo_conf": 0.4943
+    },
+    {
+      "name": "v2_f01612.jpg",
+      "gt": true,
+      "template_score": 0.7356,
+      "yolo_conf": 0.5819
+    },
+    {
+      "name": "v2_f01616.jpg",
+      "gt": true,
+      "template_score": 0.6917,
+      "yolo_conf": 0.1671
+    },
+    {
+      "name": "v2_f01620.jpg",
+      "gt": true,
+      "template_score": 0.7194,
+      "yolo_conf": 0.3026
+    },
+    {
+      "name": "v2_f01624.jpg",
+      "gt": true,
+      "template_score": 0.7222,
+      "yolo_conf": 0.4748
+    },
+    {
+      "name": "v2_f01628.jpg",
+      "gt": true,
+      "template_score": 0.7435,
+      "yolo_conf": 0.5215
+    },
+    {
+      "name": "v2_f01632.jpg",
+      "gt": true,
+      "template_score": 0.7418,
+      "yolo_conf": 0.7493
+    },
+    {
+      "name": "v2_f01648.jpg",
+      "gt": false,
+      "template_score": 0.3787,
+      "yolo_conf": 0.343
+    },
+    {
+      "name": "v2_f01664.jpg",
+      "gt": false,
+      "template_score": 0.3977,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01680.jpg",
+      "gt": false,
+      "template_score": 0.368,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01696.jpg",
+      "gt": false,
+      "template_score": 0.4002,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01712.jpg",
+      "gt": false,
+      "template_score": 0.4442,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01728.jpg",
+      "gt": false,
+      "template_score": 0.4262,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01744.jpg",
+      "gt": false,
+      "template_score": 0.4081,
+      "yolo_conf": 0.0583
+    },
+    {
+      "name": "v2_f01760.jpg",
+      "gt": false,
+      "template_score": 0.348,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01776.jpg",
+      "gt": false,
+      "template_score": 0.3147,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01792.jpg",
+      "gt": false,
+      "template_score": 0.4067,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01808.jpg",
+      "gt": false,
+      "template_score": 0.3915,
+      "yolo_conf": 0.0
+    },
+    {
+      "name": "v2_f01824.jpg",
+      "gt": false,
+      "template_score": 0.3836,
+      "yolo_conf": 0.0
+    }
+  ],
+  "seconds": 85.6
+}

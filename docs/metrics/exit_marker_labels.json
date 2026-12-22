@@ -1,0 +1,182 @@
+{
+ "ArcheAgeChronicles_G5Ni2MOEpZ.jpg": {
+  "center": [
+   829,
+   379
+  ],
+  "bbox": [
+   741,
+   285,
+   917,
+   473
+  ],
+  "cls": "exit",
+  "gray": 227,
+  "nq": 4
+ },
+ "ArcheAgeChronicles_L1GphIb7EG.jpg": {
+  "center": [
+   895,
+   138
+  ],
+  "bbox": [
+   816,
+   63,
+   975,
+   214
+  ],
+  "cls": "entrance",
+  "gray": 100,
+  "nq": 4
+ },
+ "ArcheAgeChronicles_NVqo5liCUg.jpg": {
+  "center": [
+   898,
+   181
+  ],
+  "bbox": [
+   823,
+   123,
+   973,
+   239
+  ],
+  "cls": "entrance",
+  "gray": 97,
+  "nq": 3
+ },
+ "ArcheAgeChronicles_OPaYFwORvE.jpg": {
+  "center": [
+   958,
+   313
+  ],
+  "bbox": [
+   860,
+   199,
+   1057,
+   427
+  ],
+  "cls": "exit",
+  "gray": 228,
+  "nq": 4
+ },
+ "ArcheAgeChronicles_ZbLSCIvnI6.jpg": {
+  "center": [
+   898,
+   370
+  ],
+  "bbox": [
+   793,
+   261,
+   1003,
+   479
+  ],
+  "cls": "exit",
+  "gray": 136,
+  "nq": 4
+ },
+ "ArcheAgeChronicles_ktdlwvxdhP.jpg": {
+  "center": [
+   1222,
+   363
+  ],
+  "bbox": [
+   1128,
+   287,
+   1317,
+   440
+  ],
+  "cls": "exit",
+  "gray": 229,
+  "nq": 4
+ },
+ "ArcheAgeChronicles_njLnP0o8Xj.jpg": {
+  "center": [
+   716,
+   258
+  ],
+  "bbox": [
+   621,
+   165,
+   811,
+   351
+  ],
+  "cls": "exit",
+  "gray": 147,
+  "nq": 4
+ },
+ "ArcheAgeChronicles_rNv4i7dtii.jpg": {
+  "center": [
+   905,
+   418
+  ],
+  "bbox": [
+   821,
+   355,
+   989,
+   481
+  ],
+  "cls": "exit",
+  "gray": 136,
+  "nq": 4
+ },
+ "ArcheAgeChronicles_rYrkd8baLq.jpg": {
+  "center": [
+   190,
+   385
+  ],
+  "bbox": [
+   33,
+   301,
+   348,
+   469
+  ],
+  "cls": "exit",
+  "gray": 233,
+  "nq": 2
+ },
+ "Photos_Tebd9r3qLz.jpg": {
+  "center": [
+   159,
+   435
+  ],
+  "bbox": [
+   2,
+   326,
+   316,
+   545
+  ],
+  "cls": "exit",
+  "gray": 186,
+  "nq": 4
+ },
+ "Photos_csVuhrnb6y.jpg": {
+  "center": [
+   550,
+   407
+  ],
+  "bbox": [
+   445,
+   330,
+   656,
+   485
+  ],
+  "cls": "exit",
+  "gray": 208,
+  "nq": 5
+ },
+ "Photos_wx09jKWIPQ.jpg": {
+  "center": [
+   127,
+   461
+  ],
+  "bbox": [
+   0,
+   333,
+   254,
+   590
+  ],
+  "cls": "exit",
+  "gray": 169,
+  "nq": 5
+ }
+}

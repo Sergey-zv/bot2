@@ -1,0 +1,215 @@
+{
+ "video": "screen-recording 21.12.2026 18-03-06.mp4",
+ "fps": 26.37,
+ "frames": 12273,
+ "duration_s": 465.4,
+ "boss": "Подводный клык",
+ "death_template": "assets/death_banner_template.png",
+ "death_threshold": 0.6,
+ "death_max_below_threshold": 0.572,
+ "death_episodes": [
+  46.3,
+  135.29,
+  206.61,
+  282.34,
+  365.15,
+  441.44
+ ],
+ "boundary_threshold": 120,
+ "boundary_peaks": [
+  {
+   "death_t": 46.3,
+   "boundary_t": 58.17,
+   "boundary_score": 149
+  },
+  {
+   "death_t": 135.29,
+   "boundary_t": 146.89,
+   "boundary_score": 160
+  },
+  {
+   "death_t": 206.61,
+   "boundary_t": 218.86,
+   "boundary_score": 173
+  },
+  {
+   "death_t": 282.34,
+   "boundary_t": 294.77,
+   "boundary_score": 153
+  },
+  {
+   "death_t": 365.15,
+   "boundary_t": 376.6,
+   "boundary_score": 195
+  },
+  {
+   "death_t": 441.44,
+   "boundary_t": 459.41,
+   "boundary_score": 214
+  }
+ ],
+ "heading_nav": {
+  "center_x": 1040,
+  "tolerance_px": 12.0,
+  "exit_letter": "W",
+  "approach_letter": "E"
+ },
+ "echo_hold_on_appear_seconds": 3.0,
+ "echo": {
+  "template": "assets/echo_prompt_template.png (from f00468 / 17.7s, 288x58, bright mask)",
+  "mask_mode": "bright",
+  "threshold": 0.62,
+  "use_yolo": false,
+  "why_no_yolo": "old echo YOLO fires on other new-boss prompts (Замах топором, Плотная защита, ...): 26 false frames with template 0.45-0.62",
+  "old_template_problem": "old template (dark mask, from old video) false-fires on «Плотная защита» up to 0.67; 62 episodes but many false",
+  "new_template_half_scan_episodes": 37,
+  "notes": "new template episodes overlap old hits only; spot checks true=f468/f615/f2417/f11610, false=f283/f7214 rejected"
+ },
+ "day_video": {
+  "file": "screen-recording 21.12.2026 19-18-47.mp4",
+  "fps": 19.95,
+  "frames": 5324,
+  "duration_s": 267,
+  "deaths_s": [
+   48.1,
+   131.4,
+   239.7
+  ],
+  "echo_template_hits": true,
+  "bossbar_works": true,
+  "note": "дневное видео с 3 убийствами, тот же цикл: победа -> W -> вода -> E -> арена"
+ },
+ "boundary_day_refs": {
+  "frames": [
+   1217,
+   1225,
+   3419,
+   3427,
+   5216,
+   5228
+  ],
+  "threshold": 150.0,
+  "triggers_s": [
+   60.91,
+   170.96,
+   261.21
+  ],
+  "turn_s": [
+   61.42,
+   172.0,
+   262.5
+  ],
+  "scores_at_turn": {
+   "c1": 398,
+   "c2": 288,
+   "c3": 204
+  },
+  "max_before": {
+   "c1": 91,
+   "c2": 141,
+   "c3": 118
+  },
+  "post_turn_max": 90,
+  "refs_total": 12,
+  "note": "6 night refs kept + 6 day refs added; max SIFT score over all refs"
+ },
+ "swim_hint": {
+  "template": "assets/swim_hint_template.png",
+  "shape": [
+   190,
+   410
+  ],
+  "threshold": 0.6,
+  "live_timeout_score": 1.0,
+  "live_after_W_score": 0.109,
+  "day_hits_s": [
+   62.17,
+   170.46,
+   171.46,
+   172.47,
+   173.47,
+   174.47,
+   175.48,
+   176.48,
+   261.71,
+   262.71,
+   263.71,
+   264.72,
+   265.72,
+   266.72
+  ],
+  "note": "подсказка плавания = признак воды; срабатывает у воды на дневном видео (0.92-0.98)"
+ },
+ "return_walk_timeout_seconds": 45.0,
+ "notes_live": "22:49-09:42: score-rival правило ошибочно отвергало настоящую W (S .96 > W .91) -> 60 импульсов -> стоп. Заменено на проверку порядка букв на ленте компаса.",
+ "return_walk_run": true,
+ "exit_center": {
+  "enabled": true,
+  "target_x": 1060.0,
+  "tolerance_px": 150.0,
+  "gain": 2.2,
+  "max_dx": 220,
+  "max_attempts": 4,
+  "calibration": {
+   "user_photo_reticle0": 1061,
+   "user_photo_reticle1": 1078,
+   "day_after_W_f1020": 1060,
+   "live_after_W": [
+    746,
+    1075,
+    1341,
+    697,
+    868,
+    955,
+    623
+   ]
+  },
+  "dynamic": true,
+  "dynamic_tolerance_px": 100.0,
+  "dynamic_max_dx": 30,
+  "dynamic_interval_seconds": 0.5,
+  "track_window_px": 320,
+  "note": "22:03 прогон: без окна слежения яркостный центр скакал 834->1312->832->1309 (8 попыток), подход после этого 18с без полосы; добавлено окно ±320px вокруг прошлого центра"
+ },
+ "shift_delay_seconds": 0.08,
+ "shift_note": "21:47: W+Shift слались одним пакетом -> игра видит только W; теперь Shift отдельным событием через 0.08с (как в старом маршруте) и в подходе, и на выходе",
+ "shift_order": "W down -> 0.08s -> Shift down (approach & exit); Shift-first rejected by owner",
+ "approach_center": {
+  "enabled": true,
+  "target_x": 820.0,
+  "tolerance_px": 120.0,
+  "max_dx": 30,
+  "gain": 2.2,
+  "interval_seconds": 0.5,
+  "calibration": {
+   "live_after_E": [
+    697,
+    742,
+    701,
+    754,
+    759,
+    911,
+    923,
+    928,
+    937
+   ],
+   "entrance_photos": [
+    769,
+    923
+   ]
+  }
+ },
+ "shift_repress_seconds": 3.0,
+ "compass_w_bank_10": "вырезан из кадра сбоя 22:38:21 (fail frame, W x~1003 при score 0.42); с ним score 1.0, x=1003",
+ "heading_nav_tolerance_px": 25.0,
+ "compass_rivalory_check": "если другая буква компаса увереннее найденной на 0.10+ — буква отвергается и поиск продолжается (случай 22:49: W .69@1058 был ложным при E .94@1149, N .70@780)",
+ "compass_order_check": "порядок букв N->E->S->W циклический; adv>3 => цель отвергается. 224910: N(780) W-false(1058) E(1149) adv=5 -> отвергнута. 09:42: S(686) W(887) adv=1 -> принята. Все *_ok кадры проходят.",
+ "gate_vision": {
+  "enabled": false,
+  "model": "profiles/podvodny_klyk/model/exit_entrance.pt",
+  "dataset": "dataset/exit_vision (66 train/22 val)",
+  "train": "runs/exit_detector1, 30 эпох, CPU 9 мин, base model/gate.pt → nc=2 exit/entrance",
+  "val": "entrance mAP50=1.0 (аугментации того же фото), exit mAP50=0.0; на живых кадрах 0 детекций → выключено, нужны ещё размеченные кадры",
+  "autolabel": "+43 кадра (SIFT similarity, identity view) -> train 109; runs/exit_detector2 15 эпох; live-кадры по-прежнему 0 детекций; enabled false"
+ }
+}

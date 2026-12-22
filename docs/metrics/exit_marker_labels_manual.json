@@ -1,0 +1,197 @@
+{
+ "ArcheAgeChronicles_5SXQBJ2ZTB.jpg": {
+  "bbox": [
+   232,
+   371,
+   488,
+   553
+  ],
+  "center": [
+   360,
+   462
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_8nh38kQisl.jpg": {
+  "bbox": [
+   450,
+   370,
+   713,
+   562
+  ],
+  "center": [
+   581,
+   466
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_DVVqTSythC.jpg": {
+  "bbox": [
+   425,
+   346,
+   730,
+   583
+  ],
+  "center": [
+   577,
+   464
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_Ds5JGx61Tc.jpg": {
+  "bbox": [
+   1,
+   366,
+   360,
+   636
+  ],
+  "center": [
+   180,
+   501
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_FZdn8WBF5a.jpg": {
+  "bbox": [
+   281,
+   362,
+   581,
+   570
+  ],
+  "center": [
+   431,
+   466
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_Ps9Vrrpupi.jpg": {
+  "bbox": [
+   4,
+   354,
+   270,
+   600
+  ],
+  "center": [
+   137,
+   477
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_ZcknAtygz8.jpg": {
+  "bbox": [
+   504,
+   388,
+   701,
+   524
+  ],
+  "center": [
+   602,
+   456
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_dY4sPPEYuF.jpg": {
+  "bbox": [
+   534,
+   356,
+   776,
+   562
+  ],
+  "center": [
+   655,
+   459
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_eJf08EGfSu.jpg": {
+  "bbox": [
+   650,
+   388,
+   833,
+   541
+  ],
+  "center": [
+   741,
+   464
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_eParcq9miQ.jpg": {
+  "bbox": [
+   120,
+   320,
+   581,
+   631
+  ],
+  "center": [
+   350,
+   475
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_m1P5byDnXw.jpg": {
+  "bbox": [
+   11,
+   328,
+   343,
+   592
+  ],
+  "center": [
+   177,
+   460
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_qSbMCR6l62.jpg": {
+  "bbox": [
+   362,
+   348,
+   713,
+   598
+  ],
+  "center": [
+   537,
+   473
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_sfTejnWUXi.jpg": {
+  "bbox": [
+   565,
+   372,
+   792,
+   562
+  ],
+  "center": [
+   678,
+   467
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_wy7eA8I9Zw.jpg": {
+  "bbox": [
+   68,
+   329,
+   433,
+   592
+  ],
+  "center": [
+   250,
+   460
+  ],
+  "cls": "exit"
+ },
+ "ShareX_XPt8yqoxny.jpg": {
+  "bbox": [
+   284,
+   317,
+   684,
+   658
+  ],
+  "center": [
+   484,
+   487
+  ],
+  "cls": "exit"
+ }
+}

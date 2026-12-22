@@ -1,0 +1,119 @@
+{
+ "entr_00.jpg": {
+  "bbox": [
+   920,
+   270,
+   1043,
+   373
+  ],
+  "center": [
+   981,
+   321
+  ],
+  "cls": "entrance"
+ },
+ "entr_01.jpg": {
+  "bbox": [
+   691,
+   250,
+   899,
+   425
+  ],
+  "center": [
+   795,
+   337
+  ],
+  "cls": "entrance"
+ },
+ "entr_02.jpg": {
+  "bbox": [
+   868,
+   183,
+   1113,
+   420
+  ],
+  "center": [
+   990,
+   301
+  ],
+  "cls": "entrance"
+ },
+ "entr_03.jpg": {
+  "bbox": [
+   920,
+   269,
+   1043,
+   373
+  ],
+  "center": [
+   981,
+   321
+  ],
+  "cls": "entrance"
+ },
+ "entr_04.jpg": {
+  "bbox": [
+   907,
+   273,
+   1023,
+   369
+  ],
+  "center": [
+   965,
+   321
+  ],
+  "cls": "entrance"
+ },
+ "entr_05.jpg": {
+  "bbox": [
+   691,
+   250,
+   899,
+   425
+  ],
+  "center": [
+   795,
+   337
+  ],
+  "cls": "entrance"
+ },
+ "entr_06.jpg": {
+  "bbox": [
+   792,
+   285,
+   964,
+   418
+  ],
+  "center": [
+   878,
+   351
+  ],
+  "cls": "entrance"
+ },
+ "entr_07.jpg": {
+  "bbox": [
+   782,
+   242,
+   1001,
+   427
+  ],
+  "center": [
+   891,
+   334
+  ],
+  "cls": "entrance"
+ },
+ "entr_08.jpg": {
+  "bbox": [
+   822,
+   159,
+   1117,
+   395
+  ],
+  "center": [
+   969,
+   277
+  ],
+  "cls": "entrance"
+ }
+}
