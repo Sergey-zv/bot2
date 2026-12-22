@@ -37,7 +37,8 @@
     "step_delay_seconds": 0.002,
     "exit_letter": "W",
     "approach_letter": "E",
-    "search_score_threshold": 0.78
+    "search_score_threshold": 0.78,
+    "search_pause_seconds": 4.0
   },
   "gate": {
     "enabled": false,
@@ -191,7 +192,8 @@
     "max_pulse_mouse_dx": 80,
     "search_mouse_dx": 120,
     "max_pulses": 40,
-    "settle_seconds": 0.3
+    "settle_seconds": 0.3,
+    "search_pause_seconds": 4.0
   },
   "walk_center": {
     "enabled": true,

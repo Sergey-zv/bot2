@@ -634,7 +634,11 @@ class BossFarmBot:
                 self.log(f'Компас ({context}): «{letter}» в кадре не видна '
                          f'(score={rd.score:.2f}) → поиск, мышь dx={dx:+d}.')
             self.inputs.mouse_turn(dx, micro, delay)
-            self.controls.wait(settle, self.inputs)
+            # Поисковый поворот (буква не видна/отвергнута) — пауза 4 с,
+            # чтобы осмотреться: повернул → подождал 4 с → ищу снова.
+            searching = (rival is not None) or (not rd.found) or (rd.x is None)
+            self.controls.wait(float(cfg.get('search_pause_seconds', 4.0)) if searching
+                               else settle, self.inputs)
 
         frame = normalize_frame(self.screen.grab())
         self._save_nav_photo(frame, f'{context}_{letter}_fail')
@@ -689,7 +693,11 @@ class BossFarmBot:
                 self.log(f'Видеопоиск ({context}): «{name}» conf={cfd:.2f} '
                          f'x={cx:.0f}, отклонение {off:+.0f} px → мышь dx={dx:+d}.')
             self.inputs.mouse_turn(dx, micro, delay)
-            self.controls.wait(settle, self.inputs)
+            if det is None:
+                # повернул → подождал 4 с → ищу выход/вход снова
+                self.controls.wait(float(cfg.get('search_pause_seconds', 4.0)), self.inputs)
+            else:
+                self.controls.wait(settle, self.inputs)
         self.log(f'Видеопоиск: «{name}» не удалось отцентрировать за {attempts} импульсов.')
         return False
 
