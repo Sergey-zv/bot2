@@ -178,7 +178,7 @@ class DeathDetection:
 
 
 class DeathDetector:
-    """Detect the white 'Уничтожен: [Блуждающий Эйдос]' victory banner.
+    """Detect the white 'Уничтожен: [Подводный клык]' victory banner.
 
     Primary detector is a masked template match on the bright lettering.
     It is fast, stable across the whole 3-second fade of the banner and much

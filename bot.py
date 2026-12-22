@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CV-бот для фарма Блуждающего Эйдоса (ArcheAge Chronicles).
+"""CV-бот для фарма Подводного клыка (ArcheAge Chronicles).
 
 Что делает бот:
   1. Проигрывает записанный маршрут approach: WASD + зажатый Shift (бег).
@@ -7,7 +7,7 @@
   3. Компьютерным зрением ищет подсказку с ЧЁРНОЙ мышью и текстом
      «Эхо высокого утёса». Пока подсказка видна — нажимает боковую кнопку
      мыши 5 (XButton2 / pynput Button.x2) с настраиваемым интервалом.
-  4. Ждёт появления надписи «Уничтожен: [Блуждающий Эйдос]» (YOLOv8n),
+  4. Ждёт появления надписи «Уничтожен: [Подводный клык]» (шаблон),
      затем возвращается по маршруту return, ждёт респаун и повторяет цикл.
 
 Управление: F9 — старт, F10 — пауза/продолжить, F12 — стоп.
@@ -569,10 +569,15 @@ class BossFarmBot:
         delay = float(cfg.get('step_delay_seconds', 0.002))
 
         self.log(f'Навигация по компасу ({context}): ищу направление «{letter}».')
+        best_score = -1.0
+        best_x = None
         for attempt in range(max_pulses):
             self.controls.checkpoint(self.inputs)
             frame = normalize_frame(self.screen.grab())
             rd = self.compass.detect(frame, letter)
+            if rd.found and rd.score > best_score:
+                best_score = rd.score
+                best_x = rd.x
             # Слабые совпадения (score .64–.75) — почти всегда ложные: на прогоне
             # 10:41 из-за них бот мотал камеру влево-вправо (1126→840→608→1173…)
             # и в итоге «нашёл» W на score 0.66 и пошёл в стену.  Такие чтения
@@ -636,13 +641,14 @@ class BossFarmBot:
             self.inputs.mouse_turn(dx, micro, delay)
             # Поисковый поворот (буква не видна/отвергнута) — пауза 4 с,
             # чтобы осмотреться: повернул → подождал 4 с → ищу снова.
-            searching = (rival is not None) or (not rd.found) or (rd.x is None)
+            searching = (order_bad is not None) or (not rd.found) or (rd.x is None)
             self.controls.wait(float(cfg.get('search_pause_seconds', 4.0)) if searching
                                else settle, self.inputs)
 
         frame = normalize_frame(self.screen.grab())
         self._save_nav_photo(frame, f'{context}_{letter}_fail')
-        self.log(f'Компас: НЕ удалось вывести «{letter}» в центр за {max_pulses} импульсов.')
+        self.log(f'Компас: НЕ удалось вывести «{letter}» в центр за {max_pulses} импульсов. '
+                 f'Лучший score={best_score:.2f} (x={best_x}).')
         return False
 
     # -- YOLO-детектор выхода/входа -----------------------------------------
@@ -735,6 +741,8 @@ class BossFarmBot:
                 self.inputs.mouse_turn(dx, int(self.nav_cfg.get('micro_step', 36)),
                                        float(self.nav_cfg.get('step_delay_seconds', 0.002)))
                 return
+        if not bool(self.nav_cfg.get('enabled', True)):
+            return
         rd = self.compass.detect(frame, letter)
         min_score = float(self.nav_cfg.get('search_score_threshold', 0.78))
         if not rd.found or rd.x is None or rd.score < min_score:
@@ -1149,7 +1157,7 @@ class BossFarmBot:
         echo_cfg = cfg.get('echo', {})
         death_cfg = cfg.get('death', {})
         bar_cfg = cfg.get('boss_bar', {})
-        death_label = str(death_cfg.get('label', 'Уничтожен: [Блуждающий Эйдос]'))
+        death_label = str(death_cfg.get('label', 'Уничтожен: [Подводный клык]'))
         timeout = float(cfg.get('fight_timeout_seconds', 100.0))
         poll = float(cfg.get('loop_pause_seconds', 0.004))
 
@@ -1488,21 +1496,12 @@ class BossFarmBot:
                 return False
             attempt += 1
 
-            if not self._align_heading(self.exit_letter, 'повторный выход'):
-                self.log(f'Не удалось развернуться на {self.exit_letter} для повторного выхода.')
+            if not self._align_to_gate(0, 'повторный выход'):
+                self.log('Не удалось найти выход (детекцию) для повторного выхода.')
                 return False
-            did_visual = self._run_to_gate_visual_v2()
-            if not did_visual:
-                tick = float(self.finish_cfg.get('scan_interval_seconds', 0.02))
-                play_route('return', self.inputs, self.controls, self.cfg, self.log,
-                           on_tick=self._finish_tick if (self.finish.enabled and not self._finish_seen) else None,
-                           tick_interval=tick, root=self.profile_root)
-                self._wait_with_finish_scan(float(self.cfg.get('respawn_wait_seconds', 0.0)))
-            else:
-                self.controls.wait(float(self.gate_cfg.get('after_exit_wait_seconds', 0.2)), self.inputs)
-            if not self._align_heading(self.approach_letter, 'повторная проверка исходной точки'):
-                self.log(f'Не удалось развернуться на {self.approach_letter} '
-                         'для повторной проверки исходной точки.')
+            self.controls.wait(float(self.gate_cfg.get('after_exit_wait_seconds', 0.2)), self.inputs)
+            if not self._align_to_gate(1, 'повторная проверка исходной точки'):
+                self.log('Не удалось найти вход (детекцию) для повторной проверки исходной точки.')
                 return False
 
     # -- one full cycle -----------------------------------------------------
@@ -1542,6 +1541,7 @@ class BossFarmBot:
         # слепого фиксированного разворота читаем компас и доводим S в центр.
         use_compass = bool(self.nav_cfg.get('enabled', True))
         gv_cfg = self.cfg.get('gate_vision') or {}
+        gate_vision_on = bool(gv_cfg.get('enabled', False))
         gate_done = False
         if bool(gv_cfg.get('enabled', False)) and bool(gv_cfg.get('use_exit', True)):
             gate_done = self._align_to_gate(0, 'после победы')
@@ -1549,14 +1549,17 @@ class BossFarmBot:
             if not self._align_heading(self.exit_letter, 'после победы'):
                 raise RuntimeError(f'Не удалось развернуть камеру к выходу (компас {self.exit_letter}). '
                                    'Смотрите nav_*.jpg в logs; цикл остановлен.')
-        elif not gate_done:
+        elif not gate_done and not gate_vision_on:
             turn = int(cfg.get('turn_after_kill_mouse_dx', 3600))
             if turn:
-                self.log(f'Разворот после победы (фиксированный): мышь dx={turn:+d}.')
+                self.log(f'Разворот после победы (фиксированный, без детекции/компаса): мышь dx={turn:+d}.')
                 self.inputs.mouse_turn(turn,
                                        int(cfg.get('turn_mouse_micro_step', 36)),
                                        float(cfg.get('turn_mouse_step_delay_seconds', 0.002)))
                 self.controls.wait(float(cfg.get('turn_settle_seconds', 0.2)), self.inputs)
+        elif not gate_done:
+            self.log('Детекция выхода не подтвердилась — продолжаю без точного разворота '
+                     '(полагаюсь на детекцию во время ходьбы).')
 
         if use_compass and not gate_done:
             self._center_exit_view()
@@ -1588,14 +1591,16 @@ class BossFarmBot:
                 raise RuntimeError(f'После возврата не удалось развернуться к арене '
                                    f'(компас {self.approach_letter}). '
                                    'Смотрите nav_*.jpg в logs; цикл остановлен.')
-        else:
+        elif not gate_vision_on:
             turn_back = int(cfg.get('turn_before_approach_mouse_dx', -3600))
             if turn_back:
-                self.log(f'Разворот перед новым подходом (фиксированный): мышь dx={turn_back:+d}.')
+                self.log(f'Разворот перед новым подходом (фиксированный, без детекции/компаса): мышь dx={turn_back:+d}.')
                 self.inputs.mouse_turn(turn_back,
                                        int(cfg.get('turn_mouse_micro_step', 36)),
                                        float(cfg.get('turn_mouse_step_delay_seconds', 0.002)))
                 self.controls.wait(float(cfg.get('turn_settle_seconds', 0.2)), self.inputs)
+        else:
+            self.log('Разворот к входу — полагаюсь на детекцию входа (_align_to_gate ниже).')
 
         if bool(gv_cfg.get('enabled', False)) and bool(gv_cfg.get('use_entrance', True)):
             self._align_to_gate(1, 'перед новым подходом')
@@ -1605,7 +1610,7 @@ class BossFarmBot:
         # владельца). Если совпадения нет, бот всё ещё в арене: разворачиваемся
         # на S, снова ищем/проходим ворота, разворачиваемся на N и повторяем
         # проверку, пока исходная точка не подтвердится.
-        if use_compass and bool(self.startpoint_cfg.get('enabled', True)) and self.startpoint.has_refs():
+        if bool(self.startpoint_cfg.get('enabled', True)) and self.startpoint.has_refs():
             if not self._confirm_start_point():
                 raise RuntimeError('Исходная точка так и не подтвердилась после '
                                    'нескольких попыток выхода из арены. '
@@ -1717,7 +1722,7 @@ def main(argv=None) -> int:
     ap.add_argument('--cycles', type=int, default=0, help='остановиться после N циклов (0 = бесконечно)')
     ap.add_argument('--config', default=None,
                     help='путь к config.json (по умолчанию config.json или profiles/<profile>/config.json)')
-    ap.add_argument('--profile', default=None,
+    ap.add_argument('--profile', default='podvodny_klyk',
                     help='имя профиля босса: каталог profiles/<имя>/ '
                          '(config.json, assets, routes, model, logs)')
     args = ap.parse_args(argv)
