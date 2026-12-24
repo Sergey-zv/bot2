@@ -59,9 +59,19 @@ def win_to_orig(p, st):
 
 
 def main():
-    files = sorted(glob.glob(str(SRC / '*.jpg')))
-    auto = json.loads(AUTO_LABELS.read_text(encoding='utf-8')) if AUTO_LABELS.exists() else {}
-    manual = json.loads(MANUAL_LABELS.read_text(encoding='utf-8')) if MANUAL_LABELS.exists() else {}
+    import argparse
+    ap = argparse.ArgumentParser(description='Разметка квадратов exit/entrance')
+    ap.add_argument('--dir', default=str(ROOT / 'shots_new')
+                    if (ROOT / 'shots_new').is_dir() else str(SRC))
+    ap.add_argument('--out', default=str(ROOT / 'docs' / 'metrics' / 'exit_marker_labels_manual_new.json'))
+    args = ap.parse_args()
+    src = Path(args.dir)
+    out = Path(args.out)
+    if not src.is_dir():
+        raise SystemExit(f'Папка с кадрами не найдена: {src}')
+    files = sorted(glob.glob(str(src / '*.jpg')) + glob.glob(str(src / '*.png')))
+    auto = {}
+    manual = json.loads(out.read_text(encoding='utf-8')) if out.exists() else {}
     todo = [f for f in files if Path(f).name not in auto]
     print(f'Всего {len(files)}, уже размечено автоматически {len(auto)}, осталось {len(todo)}')
     if not todo:
@@ -73,8 +83,8 @@ def main():
     cv2.resizeWindow(WIN, 1600, 900)
 
     def save():
-        MANUAL_LABELS.parent.mkdir(parents=True, exist_ok=True)
-        MANUAL_LABELS.write_text(json.dumps(manual, ensure_ascii=False, indent=1), encoding='utf-8')
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(manual, ensure_ascii=False, indent=1), encoding='utf-8')
 
     def on_mouse(event, x, y, flags, param):
         if st.img is None:
@@ -159,7 +169,7 @@ def main():
                 cv2.destroyAllWindows(); return
         i += 1
     cv2.destroyAllWindows()
-    print('Готово. Сохранено в', MANUAL_LABELS)
+    print('Готово. Сохранено в', out)
 
 
 if __name__ == '__main__':

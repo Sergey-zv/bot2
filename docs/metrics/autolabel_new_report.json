@@ -1,0 +1,228 @@
+{
+ "ArcheAgeChronicles_2lLLxcvPho.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_3shRZyvHuL.jpg": {
+  "source": "yolo",
+  "conf": 0.517,
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_5gfE4Bisih.jpg": {
+  "source": "yolo",
+  "conf": 0.947,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_6oVxvnnnWA.jpg": {
+  "source": "yolo",
+  "conf": 0.954,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_8o9i3Hv3U6.jpg": {
+  "source": "yolo",
+  "conf": 0.944,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_8tCm3dCygk.jpg": {
+  "source": "yolo",
+  "conf": 0.944,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_A0hXdpxpZt.jpg": {
+  "source": "yolo",
+  "conf": 0.957,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_AttqJUYD9h.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_C8lVEdG2q5.jpg": {
+  "source": "yolo",
+  "conf": 0.876,
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_E1UVKUUDtu.jpg": {
+  "source": "yolo",
+  "conf": 0.937,
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_EH0K22O3PL.jpg": {
+  "source": "yolo",
+  "conf": 0.563,
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_EKtmrzpzw8.jpg": {
+  "source": "yolo",
+  "conf": 0.801,
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_EcB56JvDUy.jpg": {
+  "source": "yolo",
+  "conf": 0.311,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_I7VDzwZgVG.jpg": {
+  "source": "yolo",
+  "conf": 0.957,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_IIFIQBLSZS.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_JOv8ojAppB.jpg": {
+  "source": "yolo",
+  "conf": 0.962,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_MOLPLsYdzX.jpg": {
+  "source": "yolo",
+  "conf": 0.929,
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_NNnGgxFEdC.jpg": {
+  "source": "yolo",
+  "conf": 0.922,
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_O30McoL3DT.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_Pe7mNLShqD.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_RxCcma3PYe.jpg": {
+  "source": "yolo",
+  "conf": 0.921,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_S3n6T3Zze2.jpg": {
+  "source": "yolo",
+  "conf": 0.926,
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_bV8edJTt65.jpg": {
+  "source": "yolo",
+  "conf": 0.927,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_cTHUshjKlK.jpg": {
+  "source": "yolo",
+  "conf": 0.931,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_il9vrNfr7q.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_jaJtOQf7A8.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_kxLsb3Lno6.jpg": {
+  "source": "yolo",
+  "conf": 0.972,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_n3IuN40Cta.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_qZBmovGsJA.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_rS6sbe0ZCW.jpg": {
+  "source": "yolo",
+  "conf": 0.949,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_vqXlS5MJGY.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_wJ6lvffxoW.jpg": {
+  "source": "yolo",
+  "conf": 0.9,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_ywElCXREaf.jpg": {
+  "source": "none"
+ },
+ "ArcheAgeChronicles_zSQCdQs2DF.jpg": {
+  "source": "yolo",
+  "conf": 0.505,
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_ziKwnfwHgj.jpg": {
+  "source": "none"
+ },
+ "day_f02700.jpg": {
+  "source": "video_balance",
+  "conf": 0.386,
+  "cls": "exit"
+ },
+ "day_f02800.jpg": {
+  "source": "video_balance",
+  "conf": 0.873,
+  "cls": "exit"
+ },
+ "day_f03300.jpg": {
+  "source": "video_balance",
+  "conf": 0.628,
+  "cls": "exit"
+ },
+ "day_f04850.jpg": {
+  "source": "video_balance",
+  "conf": 0.933,
+  "cls": "exit"
+ },
+ "night_f07200.jpg": {
+  "source": "video_balance",
+  "conf": 0.783,
+  "cls": "exit"
+ },
+ "night_f07250.jpg": {
+  "source": "video_balance",
+  "conf": 0.729,
+  "cls": "exit"
+ },
+ "night_f11800.jpg": {
+  "source": "video_balance",
+  "conf": 0.371,
+  "cls": "exit"
+ },
+ "night_f11850.jpg": {
+  "source": "video_balance",
+  "conf": 0.752,
+  "cls": "exit"
+ },
+ "day_f01040.jpg": {
+  "source": "video_balance2",
+  "conf": 0.91,
+  "cls": "exit"
+ },
+ "day_f02810.jpg": {
+  "source": "video_balance2",
+  "conf": 0.93,
+  "cls": "exit"
+ },
+ "day_f02840.jpg": {
+  "source": "video_balance2",
+  "conf": 0.87,
+  "cls": "exit"
+ },
+ "day_f04910.jpg": {
+  "source": "video_balance2",
+  "conf": 0.87,
+  "cls": "exit"
+ },
+ "day_f04920.jpg": {
+  "source": "video_balance2",
+  "conf": 0.82,
+  "cls": "exit"
+ },
+ "day_f04930.jpg": {
+  "source": "video_balance2",
+  "conf": 0.85,
+  "cls": "exit"
+ },
+ "day_f04940.jpg": {
+  "source": "video_balance2",
+  "conf": 0.9,
+  "cls": "exit"
+ }
+}

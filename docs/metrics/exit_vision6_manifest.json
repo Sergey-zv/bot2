@@ -1,0 +1,79 @@
+{
+ "note": "v6 = v5 + S3n6T3Zze2 exit->entrance + manual3(6) + s3 G1(11)+G2(7) train; G0(11)->val",
+ "s3_selected_train": {
+  "G1": [
+   500,
+   700,
+   760,
+   820,
+   890,
+   1000,
+   1070,
+   1240,
+   1300,
+   1520,
+   1700
+  ],
+  "G2": [
+   2700,
+   2750,
+   2800,
+   3020,
+   3170,
+   3300,
+   3350
+  ]
+ },
+ "s3_val_G0": [
+  0,
+  10,
+  20,
+  30,
+  40,
+  50,
+  190,
+  200,
+  240,
+  250,
+  260
+ ],
+ "aug_new": 120,
+ "counts_originals": {
+  "train": {
+   "exit": 47,
+   "entrance": 49,
+   "neg": 18,
+   "total": 114
+  },
+  "val": {
+   "exit": 5,
+   "entrance": 17,
+   "neg": 2,
+   "total": 24
+  },
+  "all": {
+   "exit": 52,
+   "entrance": 66,
+   "neg": 20,
+   "total": 138
+  }
+ },
+ "augmented_train": 480,
+ "train_images_total": 594,
+ "val_images_total": 24,
+ "val_share_originals": 17.39,
+ "entrance_share_originals_pct": {
+  "train": 43.0,
+  "val": 70.8,
+  "all": 47.8
+ },
+ "entrance_share_positives_pct": {
+  "train": 51.0,
+  "val": 77.3,
+  "all": 55.9
+ },
+ "val_groups": [
+  "v4/v5 val: entr2_e0..e5 (6), new_day_f02800/02810/02840, new_night_f11800/f11850, neg_IIFIQBLSZS, neg_ziKwnfwHgj",
+  "entr_s3 G0: 0,10,20,30,40,50,190,200,240,250,260"
+ ]
+}

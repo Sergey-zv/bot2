@@ -1,11 +1,11 @@
 {
   "monitor": 1,
-  "auto_start_on_game_focus": true,
+  "auto_start_on_game_focus": false,
   "require_focus": true,
   "window_title_contains": "ArcheAge Chronicles",
   "fail_safe_corner": true,
   "keys": {
-    "start": "f9",
+    "start": "f8",
     "pause": "f10",
     "stop": "f12"
   },
@@ -181,19 +181,22 @@
   },
   "shift_repress_seconds": 3.0,
   "gate_vision": {
-    "enabled": true,
+    "enabled": false,
     "use_exit": true,
     "use_entrance": true,
     "model_path": "model/exit_entrance.pt",
-    "confidence": 0.3,
+    "confidence": 0.18,
     "imgsz": 640,
     "center_x": 960.0,
-    "tolerance_px": 50.0,
+    "tolerance_px": 50,
     "max_pulse_mouse_dx": 80,
-    "search_mouse_dx": 120,
-    "max_pulses": 20,
+    "search_mouse_dx": 240,
+    "max_pulses": 40,
     "settle_seconds": 0.3,
-    "search_pause_seconds": 1.5
+    "search_pause_seconds": 2.0,
+    "coarse_max_pulses": 32,
+    "misses_before_research": 3,
+    "entrance_compass_fallback": true
   },
   "walk_center": {
     "enabled": true,
@@ -201,5 +204,17 @@
     "tolerance_px": 20.0,
     "max_dx": 40,
     "visual_tolerance_px": 50.0
+  },
+  "waypoint_nav": {
+    "close_distance_m": 10.0,
+    "enabled": true,
+    "center_x": 960.0,
+    "tolerance_px": 8.0,
+    "steer_max_dx": 80,
+    "steer_gain": 0.9,
+    "search_mouse_dx": 240,
+    "settle_seconds": 0.12,
+    "search_settle_seconds": 0.35,
+    "stuck_seconds": 5.0
   }
 }

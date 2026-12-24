@@ -1,0 +1,80 @@
+{
+ "ArcheAgeChronicles_2pBEyiTGGR.jpg": {
+  "bbox": [
+   992,
+   104,
+   1198,
+   277
+  ],
+  "center": [
+   1095,
+   190
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_8vwMe9QpKS.jpg": {
+  "bbox": [
+   912,
+   185,
+   1057,
+   288
+  ],
+  "center": [
+   984,
+   236
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_FMRB20BeEi.jpg": {
+  "bbox": [
+   822,
+   181,
+   970,
+   294
+  ],
+  "center": [
+   896,
+   237
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_GG48ZBp1Jv.jpg": {
+  "bbox": [
+   943,
+   140,
+   1076,
+   246
+  ],
+  "center": [
+   1009,
+   193
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_TVz1AsKiiB.jpg": {
+  "bbox": [
+   925,
+   137,
+   1085,
+   268
+  ],
+  "center": [
+   1005,
+   202
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_ob2iINlY2U.jpg": {
+  "bbox": [
+   1006,
+   197,
+   1109,
+   298
+  ],
+  "center": [
+   1057,
+   247
+  ],
+  "cls": "entrance"
+ }
+}

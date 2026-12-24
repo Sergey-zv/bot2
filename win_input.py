@@ -6,7 +6,8 @@ the documented SendInput() API with KEYEVENTF_SCANCODE, the same approach as
 pydirectinput.  The physical WASD keys are sent by scan code and therefore do
 not depend on the Windows keyboard layout.
 
-Only the keys used by the routes/combat are mapped: WASD, Shift, Space, Ctrl, Alt.
+Only the keys used by the routes/combat are mapped: WASD, Shift, Space, Ctrl, Alt,
+and the healing key 1.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ MOUSEEVENTF_MOVE = 0x0001
 
 # Set 1 make codes (the low byte is the scan code sent with KEYEVENTF_SCANCODE)
 SCAN_CODES = {
+    '1': 0x02,
     'w': 0x11, 'a': 0x1E, 's': 0x1F, 'd': 0x20,
     'f': 0x21,
     'shift': 0x2A, 'space': 0x39, 'ctrl': 0x1D, 'alt': 0x38,

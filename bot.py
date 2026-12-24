@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CV-бот для фарма Подводного клыка (ArcheAge Chronicles).
+"""CV-бот для фарма Блуждающего Эйдоса (ArcheAge Chronicles).
 
 Что делает бот:
   1. Проигрывает записанный маршрут approach: WASD + зажатый Shift (бег).
@@ -7,10 +7,10 @@
   3. Компьютерным зрением ищет подсказку с ЧЁРНОЙ мышью и текстом
      «Эхо высокого утёса». Пока подсказка видна — нажимает боковую кнопку
      мыши 5 (XButton2 / pynput Button.x2) с настраиваемым интервалом.
-  4. Ждёт появления надписи «Уничтожен: [Подводный клык]» (шаблон),
+  4. Ждёт появления надписи «Уничтожен: [Блуждающий Эйдос]» (YOLOv8n),
      затем возвращается по маршруту return, ждёт респаун и повторяет цикл.
 
-Управление: F9 — старт, F10 — пауза/продолжить, F12 — стоп.
+Управление: F8 — старт, F10 — пауза/продолжить, F12 — стоп (ключи берутся из config.json).
 Аварийный стоп: увести курсор в левый верхний угол (<= 5 px) или снять фокус
 с окна игры.  При любом выходе все зажатые клавиши/кнопки отпускаются.
 
@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import random
 import sys
 import threading
 import time
@@ -37,8 +38,9 @@ from pynput.mouse import Button, Controller as MouseController
 
 import win_input
 from vision import (BoundaryDetector, BossBarDetector, CompassReader, DeathDetector,
-                    EchoPromptDetector, FinishPromptDetector, GateDetector,
-                    CompassReading, ExitEntranceDetector, StartPointDetector, normalize_frame)
+                    DeathScreenDetector, EchoPromptDetector, FinishPromptDetector, GateDetector,
+                    CompassReading, ExitEntranceDetector, PlayerHealthDetector,
+                    StartPointDetector, WaypointReader, normalize_frame)
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / 'config.json'
@@ -75,7 +77,7 @@ BUTTON_MAP = {
     'left': Button.left, 'right': Button.right, 'middle': Button.middle,
     'x1': Button.x1, 'x2': Button.x2,
 }
-KEY_NAMES = ('w', 'a', 's', 'd', 'shift', 'space', 'ctrl', 'alt', 'f')
+KEY_NAMES = ('w', 'a', 's', 'd', 'shift', 'space', 'ctrl', 'alt', 'f', '1')
 
 
 class InputController:
@@ -86,8 +88,9 @@ class InputController:
     keyboard_backend='pyautogui' can be set in config.json as a fallback.
     """
 
-    def __init__(self, cfg: dict | None = None):
+    def __init__(self, cfg: dict | None = None, log=None):
         cfg = cfg or {}
+        self._log = log if log is not None else (lambda msg: print(msg, flush=True))
         self.keyboard_backend = str(cfg.get('keyboard_backend', 'sendinput')).lower()
         self.mouse = MouseController()
         self.keys_down: set[str] = set()
@@ -112,15 +115,23 @@ class InputController:
 
     def key_up(self, key: str):
         key = key.lower()
-        if key in self.keys_down:
+        if key not in self.keys_down:
+            return True
+        for _ in range(2):
             try:
                 if self.keyboard_backend == 'pyautogui':
                     pyautogui.keyUp(key)
+                    ok = True
                 else:
-                    win_input.key_up(key)
+                    ok = bool(win_input.key_up(key))
             except Exception:
-                pass
-            self.keys_down.discard(key)
+                ok = False
+            if ok:
+                self.keys_down.discard(key)
+                return True
+        self._log(f'ВНИМАНИЕ: не удалось отпустить клавишу {key!r} после 2 попыток — '
+                  'оставляю в списке зажатых.')
+        return False
 
     # -- mouse buttons ------------------------------------------------------
     def button_down(self, button: str):
@@ -185,24 +196,36 @@ class InputController:
                 pass
         self.buttons_down.clear()
         for key in list(self.keys_down):
-            try:
-                if self.keyboard_backend == 'pyautogui':
-                    pyautogui.keyUp(key)
-                else:
-                    win_input.key_up(key)
-            except Exception:
-                pass
-        self.keys_down.clear()
+            for _ in range(3):
+                try:
+                    if self.keyboard_backend == 'pyautogui':
+                        pyautogui.keyUp(key)
+                        ok = True
+                    else:
+                        ok = bool(win_input.key_up(key))
+                except Exception:
+                    ok = False
+                if ok:
+                    self.keys_down.discard(key)
+                    break
         # Belt and braces: release anything we might have lost track of.
         for key in KEY_NAMES:
+            ok = False
             try:
                 pyautogui.keyUp(key)
+                ok = True
             except Exception:
                 pass
             try:
-                win_input.key_up(key)
+                if win_input.key_up(key):
+                    ok = True
             except Exception:
                 pass
+            if ok:
+                self.keys_down.discard(key)
+        if self.keys_down:
+            self._log(f'ВНИМАНИЕ: после release_all всё ещё числятся зажатыми: '
+                      f'{sorted(self.keys_down)}')
         for button in BUTTON_MAP.values():
             try:
                 self.mouse.release(button)
@@ -291,15 +314,16 @@ class Controls:
         self._down_names.add(name)
         if name == self.start_key:
             self.start_event.set()
-            self.log('F9 — старт получен')
+            self.log(f'{self.start_key.upper()} — старт получен')
         elif name == self.pause_key:
             if self.start_event.is_set():
                 self.toggle_pause()
             else:
-                self.log('F10 работает после запуска (F9)')
+                self.log(f'{self.pause_key.upper()} работает после запуска '
+                         f'({self.start_key.upper()})')
         elif name == self.stop_key:
             self.stop_event.set()
-            self.log('F12 — запрошена остановка')
+            self.log(f'{self.stop_key.upper()} — запрошена остановка')
 
     def _on_release(self, key):
         self._down_names.discard(self._name(key))
@@ -310,13 +334,14 @@ class Controls:
             if self.pause_event.is_set():
                 if self._pause_started is not None:
                     self._paused_total += now - self._pause_started
-                self._pause_started = None
-                self.pause_event.clear()
-                self.log('F10 — продолжение')
+                    self._pause_started = None
+                    self.pause_event.clear()
+                    self.log(f'{self.pause_key.upper()} — продолжение')
             else:
                 self._pause_started = now
                 self.pause_event.set()
-                self.log('F10 — пауза (все кнопки будут отпущены до продолжения)')
+                self.log(f'{self.pause_key.upper()} — пауза (все кнопки будут отпущены '
+                         'до продолжения)')
 
     def active_time(self) -> float:
         """Monotonic clock that stands still while paused."""
@@ -353,10 +378,20 @@ class Controls:
         if self.pause_event.is_set():
             inputs.suspend()
             self.log('ПАУЗА: ввод приостановлен')
-            while self.pause_event.is_set() and not self.stop_event.is_set():
+            while self.pause_event.is_set():
+                if self.stop_event.is_set():
+                    raise StopRequested()
+                # Пауза не отключает защиту: потеря фокуса или курсор в углу
+                # должны остановить бота, пока ввод ещё отпущен.
+                self._check_fail_safe()
+                self._check_focus()
                 time.sleep(0.03)
             if self.stop_event.is_set():
                 raise StopRequested()
+            # Повторная проверка непосредственно перед восстановлением ввода:
+            # не зажимаем клавиши/ЛКМ, если игра уже потеряла фокус.
+            self._check_fail_safe()
+            self._check_focus()
             inputs.resume()
             self.log('ПАУЗА снята: ввод восстановлен')
 
@@ -498,11 +533,18 @@ class BossFarmBot:
         self.log = log
         self.profile_root = Path(profile_root) if profile_root is not None else ROOT
         self.logs_dir = getattr(log, 'dir', ROOT / 'logs')
-        self.inputs = InputController(cfg)
+        self.inputs = InputController(cfg, log)
         self.controls = Controls(cfg, log)
         self.echo = EchoPromptDetector(cfg.get('echo', {}), self.profile_root)
         self.death = DeathDetector(cfg.get('death', {}), self.profile_root)
-        self.bossbar = BossBarDetector(cfg.get('boss_bar', {}))
+        ds_cfg = cfg.get('death_screen') or {}
+        self.death_screen_cfg = ds_cfg
+        self.death_screen = (DeathScreenDetector(ds_cfg, self.profile_root)
+                             if bool(ds_cfg.get('enabled', False)) else None)
+        self.bossbar = BossBarDetector(cfg.get('boss_bar', {}), self.profile_root)
+        self.heal_cfg = cfg.get('player_heal') or {}
+        self.player_health = (PlayerHealthDetector(self.heal_cfg)
+                              if bool(self.heal_cfg.get('enabled', False)) else None)
         self.finish = FinishPromptDetector(cfg.get('finish', {}), self.profile_root)
         self.finish_cfg = cfg.get('finish', {})
         self.nav_cfg = cfg.get('heading_nav', {})
@@ -516,6 +558,8 @@ class BossFarmBot:
         self.startpoint = StartPointDetector(self.profile_root, self.startpoint_cfg)
         self.gate_vision = ExitEntranceDetector(self.cfg.get('gate_vision') or {},
                                                   self.profile_root)
+        wp_cfg = cfg.get('waypoint_nav') or {}
+        self.waypoints = WaypointReader(self.profile_root) if bool(wp_cfg.get('enabled', False)) else None
         # Daytime "we reached water" cue: the game shows a swimming hint panel
         # («Движение | Поворот обзора | Подъём Q | Погружение и спуск E»)
         # while the character is in the lake.  Template from a live screenshot.
@@ -537,6 +581,149 @@ class BossFarmBot:
             title = foreground_window_title()
             if self.controls.window_title.lower() not in title.lower():
                 raise FocusLost(f'окно игры не в фокусе (активно: {title!r})')
+
+    def _boss_diag(self, det) -> str:
+        if not self.bossbar.require_name:
+            return f'red_row={det.redness}'
+        return (f'имя={det.name_score:.3f} (порог {self.bossbar.name_threshold:.2f}), '
+                f'полоса={"bbox=" + str(det.bar_box) if det.bar_box else "нет"}, '
+                f'red_row={det.redness}')
+
+    def _maybe_heal(self, context: str, frame=None, max_attempts: int | None = None,
+                    verbose: bool = True) -> bool:
+        """При HP ниже порога нажать 1, проверить HP и повторять, пока не полегчает."""
+        if getattr(self, 'player_health', None) is None:
+            return False
+        self.controls.checkpoint(self.inputs)
+        if frame is None:
+            frame = normalize_frame(self.screen.grab())
+        reading = self.player_health.read(frame)
+        if not reading.ok or reading.ratio is None:
+            if verbose:
+                self.log(f'HP персонажа: не удалось прочитать полосу ({context}) — лечение пропущено.')
+            return False
+        threshold = float(self.heal_cfg.get('threshold_ratio', 0.7))
+        pct = reading.ratio * 100.0
+        threshold_pct = threshold * 100.0
+        if reading.ratio >= threshold:
+            if verbose:
+                self.log(f'HP персонажа {pct:.1f}% ({reading.fill_px}/{self.player_health.full_width} px) '
+                         f'≥ {threshold_pct:.1f}% ({context}) — лечение не нужно.')
+            return False
+        key = str(self.heal_cfg.get('key', '1')).lower()
+        hold = float(self.heal_cfg.get('hold_seconds', 0.08))
+        verify_delay = max(0.0, float(self.heal_cfg.get('verify_delay_seconds', 0.35)))
+        attempts = max(1, int(max_attempts if max_attempts is not None
+                              else self.heal_cfg.get('max_attempts', 3)))
+        current = reading
+        for attempt in range(1, attempts + 1):
+            self.log(f'HP персонажа {current.ratio * 100.0:.1f}% '
+                     f'({current.fill_px}/{self.player_health.full_width} px) '
+                     f'< {threshold_pct:.1f}% ({context}) — жму {key} '
+                     f'(попытка {attempt}/{attempts}).')
+            self.inputs.key_down(key)
+            try:
+                self.controls.wait(hold, self.inputs)
+            finally:
+                self.inputs.key_up(key)
+            if verify_delay > 0:
+                self.controls.wait(verify_delay, self.inputs)
+            after = self.player_health.read(normalize_frame(self.screen.grab()))
+            if not after.ok or after.ratio is None:
+                self.log(f'HP: не удалось проверить лечение после {key} ({context}) — '
+                         'пробую ещё раз.')
+                continue
+            if after.ratio >= threshold:
+                self.log(f'HP персонажа {after.ratio * 100.0:.1f}% ≥ {threshold_pct:.1f}% — '
+                         f'лечение сработало ({context}).')
+                return True
+            if after.ratio > current.ratio:
+                self.log(f'HP выросло {current.ratio * 100.0:.1f}% → {after.ratio * 100.0:.1f}%, '
+                         f'но ещё < {threshold_pct:.1f}% — жму {key} ещё раз.')
+            else:
+                self.log(f'HP не выросло ({current.ratio * 100.0:.1f}% → '
+                         f'{after.ratio * 100.0:.1f}%) — жму {key} ещё раз.')
+            current = after
+        self.log(f'HP: лечение не довело здоровье до {threshold_pct:.1f}% за {attempts} попыток '
+                 f'({context}).')
+        return False
+
+    def _respawn_after_death(self) -> bool:
+        """Нажать F на экране смерти и дождаться возвращения полосы босса."""
+        cfg = self.death_screen_cfg
+        key = str(cfg.get('respawn_key', 'f')).lower()
+        hold = max(0.0, float(cfg.get('respawn_key_hold_seconds', 0.08)))
+        repeat = max(0.05, float(cfg.get('respawn_key_repeat_seconds', 1.0)))
+        timeout = float(cfg.get('respawn_timeout_seconds', 20.0))
+        bar_need = max(1, int((self.cfg.get('boss_bar') or {}).get('confirm_frames', 3)))
+        start = self.controls.active_time()
+        next_key = start
+        hud_hits = 0
+        while True:
+            self.controls.checkpoint(self.inputs)
+            now = self.controls.active_time()
+            if now - start >= timeout:
+                self.log(f'Возрождение: полоса босса не вернулась за {timeout:g} с '
+                         f'после {key.upper()}.')
+                return False
+            frame = normalize_frame(self.screen.grab())
+            ds = self.death_screen.detect(frame)
+            if ds.visible:
+                hud_hits = 0
+                if now >= next_key:
+                    self.log(f'Возрождение: жму {key.upper()} (возродиться поблизости).')
+                    self.inputs.key_down(key)
+                    try:
+                        self.controls.wait(hold, self.inputs)
+                    finally:
+                        self.inputs.key_up(key)
+                    now = self.controls.active_time()
+                    next_key = now + repeat
+            else:
+                det = self.bossbar.analyze(frame)
+                hud_hits = hud_hits + 1 if det.present else 0
+                if hud_hits >= bar_need:
+                    self.log(f'Возрождение выполнено: полоса босса снова видна '
+                             f'({hud_hits}/{bar_need} подтверждений).')
+                    return True
+            self.controls.wait(0.05, self.inputs)
+
+    def _turn_at_cycle_start(self) -> None:
+        """Фиксированный разворот камеры в начале каждого цикла (по умолчанию 175°)."""
+        wn = self.cfg.get('waypoint_nav') or {}
+        dx = int(wn.get('cycle_start_turn_mouse_dx', 0))
+        if dx == 0:
+            return
+        self.controls.checkpoint(self.inputs)
+        degrees = dx * 180.0 / 3600.0
+        self.log(f'Старт цикла: фиксированный разворот на {degrees:.0f}° '
+                 f'(мышь dx={dx:+d}).')
+        self.inputs.mouse_turn(dx, int(self.cfg.get('turn_mouse_micro_step', 36)),
+                               float(self.cfg.get('turn_mouse_step_delay_seconds', 0.002)))
+        self.controls.wait(float(self.cfg.get('turn_settle_seconds', 0.2)), self.inputs)
+
+    def _tap_middle(self, hold_seconds: float) -> None:
+        self.inputs.button_down('middle')
+        try:
+            self.controls.wait(max(0.0, float(hold_seconds)), self.inputs)
+        finally:
+            self.inputs.button_up('middle')
+
+    def _engage_middle_target(self) -> None:
+        """После остановки подождать engage_delay_seconds и один раз нажать СКМ."""
+        self.inputs.key_up('w')
+        self.inputs.key_up('shift')
+        bar_cfg = self.cfg.get('boss_bar') or {}
+        delay = max(0.0, float(bar_cfg.get('engage_delay_seconds', 1.5)))
+        hold = float(bar_cfg.get('engage_middle_hold_seconds', 0.08))
+        if delay > 0:
+            self.log(f'  [СКМ] жду {delay:.1f} с после остановки перед нажатием.')
+            self.controls.wait(delay, self.inputs)
+        self.log('  [ввод] СКМ (средняя кнопка мыши) — 1 нажатие.')
+        self._tap_middle(hold)
+        # Атака начинается сразу после СКМ, без ожидания и повторной проверки HUD.
+        self.inputs.button_down('left')
+        self.log('  [ввод] ЛКМ зажата — атакую сразу после СКМ.')
 
     # -- compass / visual heading navigation --------------------------------
     def _save_nav_photo(self, frame: np.ndarray, tag: str):
@@ -652,12 +839,19 @@ class BossFarmBot:
         return False
 
     # -- YOLO-детектор выхода/входа -----------------------------------------
-    def _align_to_gate(self, cls_id: int, context: str) -> bool:
+    def _align_to_gate(self, cls_id: int, context: str, coarse_limit=None) -> bool:
         """Найти визуально «выход» (0) или «вход» (1) и центрировать его.
 
-        После победы/разворота камера может смотреть куда угодно: если
-        детектор не видит bbox — поворачиваем камеру шагом search_mouse_dx и
-        ищем снова.  Когда нашёлся — доводим центр bbox в центр экрана.
+        Две фазы:
+          1) КОРСЕТНЫЙ ПОИСК — крутим камеру шагом search_mouse_dx (пауза
+             search_pause_seconds), пока детектор не увидит bbox цели.
+          2) ТОНКАЯ ЦЕНТРОВКА — когда bbox появился, доводим его центр к центру
+             экрана МАЛЕНЬКИМИ поворотами, перехватывая кадры подряд. Если
+             детектор на пару кадров «мигнул» и bbox пропал, мы НЕ возвращаемся
+             к грубому поиску, а делаем крошечный доворот в ту же сторону, что
+             уменьшала отклонение, и пробуем снова. Возврат к грубому поиску —
+             только после misses_before_research промахов подряд (цель и правда
+             потеряна).
         """
         gv = getattr(self, 'gate_vision', None)
         if gv is None or not gv.available():
@@ -665,47 +859,836 @@ class BossFarmBot:
         cfg = self.cfg.get('gate_vision') or {}
         center = float(cfg.get('center_x', 960.0))
         tol = float(cfg.get('tolerance_px', 60.0))
-        gain = float(self.nav_cfg.get('mouse_counts_per_px', 2.2))
-        cap = int(cfg.get('max_pulse_mouse_dx', 200))
-        step = int(cfg.get('search_mouse_dx', 300))
+        gain = float(self.nav_cfg.get('mouse_counts_per_px', 0.9))
+        cap = int(cfg.get('max_pulse_mouse_dx', 80))
+        step = int(cfg.get('search_mouse_dx', 120))
         attempts = int(cfg.get('max_pulses', 40))
+        coarse_cap = int(cfg.get('coarse_max_pulses', 30))
+        if coarse_limit is not None:
+            coarse_cap = int(coarse_limit)
         settle = float(cfg.get('settle_seconds', 0.3))
+        search_pause = float(cfg.get('search_pause_seconds', 2.0))
+        misses_before_research = int(cfg.get('misses_before_research', 3))
         micro = int(self.nav_cfg.get('micro_step', 36))
         delay = float(self.nav_cfg.get('step_delay_seconds', 0.002))
         name = 'выход' if cls_id == 0 else 'вход'
         self.log(f'Видеопоиск: ищу «{name}» ({context}).')
+        found_once = False
+        last_dir = 0          # последний нормальный (центрирующий) поворот
+        consecutive_miss = 0
+        coarse_n = 0
         for attempt in range(attempts):
             self.controls.checkpoint(self.inputs)
             frame = normalize_frame(self.screen.grab())
             det = gv.detect(frame, cls_id)
             if det is None:
-                self.log(f'Видеопоиск ({context}): «{name}» не виден → поворот, '
-                         f'мышь dx={step:+d}.')
-                dx = step
-            else:
-                x1, y1, x2, y2, cfd, _ = det
-                cx = (x1 + x2) / 2.0
-                off = cx - center
-                if abs(off) <= tol:
-                    self.log(f'Видеопоиск: «{name}» по центру (conf={cfd:.2f}, '
-                             f'bbox=({x1:.0f},{y1:.0f},{x2:.0f},{y2:.0f}), '
-                             f'отклонение {off:+.0f} px) — {context}.')
-                    self._save_nav_photo(frame, f'{context}_{name}_vision_ok')
-                    return True
-                dx = int(round(off * gain))
-                dx = max(-cap, min(cap, dx))
-                if 0 < abs(dx) < 40:
-                    dx = 40 if dx > 0 else -40
-                self.log(f'Видеопоиск ({context}): «{name}» conf={cfd:.2f} '
-                         f'x={cx:.0f}, отклонение {off:+.0f} px → мышь dx={dx:+d}.')
-            self.inputs.mouse_turn(dx, micro, delay)
-            if det is None:
-                # повернул → подождал 4 с → ищу выход/вход снова
-                self.controls.wait(float(cfg.get('search_pause_seconds', 4.0)), self.inputs)
-            else:
+                if not found_once:
+                    # --- фаза грубого поиска ---
+                    if coarse_n >= coarse_cap:
+                        self.log(f'Видеопоиск ({context}): «{name}» не нашёлся за '
+                                 f'{coarse_cap} шагов поиска — выход из поиска.')
+                        break
+                    self.log(f'Видеопоиск ({context}): «{name}» не виден → поворот, '
+                             f'мышь dx={step:+d}.')
+                    self.inputs.mouse_turn(step, micro, delay)
+                    self.controls.wait(search_pause, self.inputs)
+                    coarse_n += 1
+                    continue
+                # --- цель была найдена, но «мигнула»: нежный доворот вперёд ---
+                consecutive_miss += 1
+                if consecutive_miss >= misses_before_research:
+                    found_once = False
+                    consecutive_miss = 0
+                    coarse_n = 0
+                    self.log(f'Видеопоиск ({context}): «{name}» потерян, возврат к '
+                             f'поиску (поворот dx={step:+d}).')
+                    self.inputs.mouse_turn(step, micro, delay)
+                    self.controls.wait(search_pause, self.inputs)
+                    coarse_n += 1
+                    continue
+                nudge = int((last_dir if last_dir != 0 else step) * 0.4)
+                self.log(f'Видеопоиск ({context}): «{name}» мигнул — нежный '
+                         f'доворот dx={nudge:+d} (удержание).')
+                self.inputs.mouse_turn(nudge, micro, delay)
                 self.controls.wait(settle, self.inputs)
+                continue
+            # --- bbox есть ---
+            consecutive_miss = 0
+            if not found_once:
+                found_once = True
+                self._save_nav_photo(frame, f'{context}_{name}_first')
+            x1, y1, x2, y2, cfd, _ = det
+            cx = (x1 + x2) / 2.0
+            off = cx - center
+            if abs(off) <= tol:
+                self.log(f'Видеопоиск: «{name}» по центру (conf={cfd:.2f}, '
+                         f'bbox=({x1:.0f},{y1:.0f},{x2:.0f},{y2:.0f}), '
+                         f'отклонение {off:+.0f} px) — {context}.')
+                self._save_nav_photo(frame, f'{context}_{name}_vision_ok')
+                return True
+            dx = int(round(off * gain))
+            dx = max(-cap, min(cap, dx))
+            if 0 < abs(dx) < 40:
+                dx = 40 if dx > 0 else -40
+            self.log(f'Видеопоиск ({context}): «{name}» conf={cfd:.2f} '
+                     f'x={cx:.0f}, отклонение {off:+.0f} px → мышь dx={dx:+d}.')
+            self.inputs.mouse_turn(dx, micro, delay)
+            last_dir = dx
+            self.controls.wait(settle, self.inputs)
         self.log(f'Видеопоиск: «{name}» не удалось отцентрировать за {attempts} импульсов.')
         return False
+
+    # -- вход после воды: YOLO-поиск / разворот по компасу / визуальный проход ---
+    def _entrance_phase_after_water(self) -> bool:
+        """После воды: YOLO-поиск входа → (опц.) компас E → полный YOLO-поиск → ход к входу.
+
+        Порядок (решение владельца):
+          1) короткий YOLO-поиск входа (класс 1) — до 12 импульсов поворота;
+          2) если не найден и gate_vision.entrance_compass_fallback=true — один
+             разворот по компасу на approach_letter (E) через _align_heading
+             (только стартовый ориентир; в ходьбе компас не участвует);
+          3) после разворота — снова YOLO-поиск входа полным сектором
+             (coarse_max_pulses = 32);
+          4) если и тогда не найден — лог «вход не найден, продолжаю по маршруту»,
+             выход из фазы без исключения.
+        При успехе — _walk_to_entrance_yolo(): W+Shift с подруливанием по YOLO.
+        """
+        gv_cfg = self.cfg.get('gate_vision') or {}
+        short_pulses = int(gv_cfg.get('entrance_search_pulses', 12))
+        self.log(f'Вход после воды: YOLO-поиск входа (класс 1), стартовый сектор '
+                 f'{short_pulses} импульсов.')
+        found = self._align_to_gate(1, 'вход после воды (стартовый сектор)',
+                                    coarse_limit=short_pulses)
+
+        if not found and bool(gv_cfg.get('entrance_compass_fallback', False)):
+            self.log('Вход после воды: YOLO не нашёл вход в стартовом секторе — '
+                     f'один разворот по компасу «{self.approach_letter}» '
+                     '(стартовый ориентир на вход).')
+            turned = False
+            try:
+                turned = bool(self._align_heading(self.approach_letter,
+                                                  'стартовый ориентир на вход'))
+            except Exception as exc:  # RuntimeError компаса не должен ронять цикл
+                self.log(f'Компас: разворот на вход не удался ({exc}) — '
+                         'продолжаю YOLO-поиск.')
+            if not turned:
+                self.log('Компас: стартовый ориентир на вход не подтвердился — '
+                         'пробую YOLO-поиск полным сектором.')
+            found = self._align_to_gate(1, 'вход после разворота по компасу (полный сектор)')
+
+        if not found:
+            self.log('вход не найден, продолжаю по маршруту')
+            return False
+
+        self._walk_to_entrance_yolo()
+        return True
+
+    def _walk_to_entrance_yolo(self) -> bool:
+        """Ход к входу по YOLO (класс 1): W+Shift + подруливание каждые 0.5 с.
+
+        Остановка прохода:
+          • bbox входа по высоте >= 25% высоты кадра (вход близко/пройден);
+          • вход пропал из детекции на 3 с.
+        Если вход пропал — до 2 с держим последнее направление (W+Shift, без
+        подруливания), затем снова ищем вход через _align_to_gate(1).  Если
+        повторный поиск не удался — проход остановлен (без исключения).
+        """
+        gv = getattr(self, 'gate_vision', None)
+        if gv is None or not gv.available():
+            return False
+        gv_cfg = self.cfg.get('gate_vision') or {}
+        wc = self.cfg.get('walk_center') or {}
+        center = float(gv_cfg.get('center_x', 960.0))
+        tol = float(gv_cfg.get('tolerance_px', 50.0))
+        gain = float(self.nav_cfg.get('mouse_counts_per_px', 0.9))
+        cap = int(gv_cfg.get('max_pulse_mouse_dx', 80))
+        micro = int(self.nav_cfg.get('micro_step', 36))
+        delay = float(self.nav_cfg.get('step_delay_seconds', 0.002))
+        interval = float(wc.get('interval_seconds', 0.5))
+        stop_height = float(gv_cfg.get('entrance_walk_stop_height', 0.25))
+        lost_after = float(gv_cfg.get('entrance_walk_lost_seconds', 3.0))
+        hold_dir = float(gv_cfg.get('entrance_walk_hold_seconds', 2.0))
+        max_walk = float(gv_cfg.get('entrance_walk_max_seconds', 120.0))
+        shift_gap = float(self.cfg.get('shift_delay_seconds', 0.08))
+        shift_repress = float(self.cfg.get('shift_repress_seconds', 3.0))
+
+        start = self.controls.active_time()
+        self.log('Вход найден (YOLO): иду W+Shift к входу, подруливаю каждые '
+                 f'{interval:.1f} с, стоп при bbox ≥ {stop_height*100:.0f}% высоты кадра '
+                 f'или потере входа на {lost_after:.0f} с.')
+        self.inputs.key_down('w')
+        self.controls.wait(shift_gap, self.inputs)
+        self.inputs.key_down('shift')
+        self.log(f'  [ввод] зажаты: {sorted(self.inputs.keys_down)}')
+        last_seen = start
+        next_nudge = 0.0
+        next_shift = start + shift_repress
+        researched = False
+        try:
+            while True:
+                self.controls.checkpoint(self.inputs)
+                now = self.controls.active_time()
+                if now - start >= max_walk:
+                    self.log(f'Вход: проход не завершился за {max_walk:.0f} с — стоп (страховка).')
+                    break
+                frame = normalize_frame(self.screen.grab())
+                det = gv.detect(frame, 1)
+                if det is not None:
+                    last_seen = now
+                    researched = False
+                    x1, y1, x2, y2, cfd, _ = det
+                    box_h = y2 - y1
+                    if box_h >= stop_height * frame.shape[0]:
+                        self.log(f'Вход: bbox {box_h:.0f} px ≥ {stop_height*100:.0f}% высоты кадра — '
+                                 'вход пройден (стоп).')
+                        self._save_nav_photo(frame, 'entrance_walk_done')
+                        break
+                    if now >= next_nudge:
+                        cx = (x1 + x2) / 2.0
+                        err = cx - center
+                        if abs(err) > tol:
+                            dx = int(round(err * gain))
+                            dx = max(-cap, min(cap, dx))
+                            if 0 < abs(dx) < 20:
+                                dx = 20 if dx > 0 else -20
+                            self.log(f'Вход: ВИЗУАЛЬНО центрирую вход (bbox x={cx:.0f}, '
+                                     f'conf={cfd:.2f}, отклонение {err:+.0f} px) → мышь dx={dx:+d}.')
+                            self.inputs.mouse_turn(dx, micro, delay)
+                        next_nudge = now + interval
+                else:
+                    lost_for = now - last_seen
+                    if lost_for >= lost_after:
+                        self.log(f'Вход: пропал из детекции на {lost_after:.1f} с — '
+                                 'останавливаю проход.')
+                        self._save_nav_photo(frame, 'entrance_walk_lost')
+                        break
+                    if lost_for >= hold_dir and not researched:
+                        researched = True
+                        self.log(f'Вход пропал — держал направление {hold_dir:.0f} с, '
+                                 'снова ищу вход.')
+                        self.inputs.key_up('w')
+                        self.inputs.key_up('shift')
+                        ok = self._align_to_gate(1, 'вход пропал — повторный поиск')
+                        if not ok:
+                            self.log('Вход: повторный поиск не удался — проход остановлен.')
+                            break
+                        self.inputs.key_down('w')
+                        self.controls.wait(shift_gap, self.inputs)
+                        self.inputs.key_down('shift')
+                        now = self.controls.active_time()
+                        last_seen = now
+                        next_nudge = now
+                        next_shift = now + shift_repress
+                if now >= next_shift:
+                    self.inputs.key_up('shift')
+                    self.controls.wait(0.03, self.inputs)
+                    self.inputs.key_down('shift')
+                    self.log(f'  Shift перезажат повторно (каждые {shift_repress:.0f} с).')
+                    next_shift = now + shift_repress
+                time.sleep(0.02)
+        finally:
+            self.inputs.key_up('w')
+            self.inputs.key_up('shift')
+        return True
+
+    # ===== v7: навигация по пронумерованным меткам компаса (1, 2, 3) =======
+    def _wp_steer_once(self, num: int, context: str, frame=None):
+        """Один кадр: если метка num видна — довернуть к центру (малый шаг мыши)."""
+        if frame is None:
+            frame = normalize_frame(self.screen.grab())
+        # Для подруливания нужен только x метки, цифры расстояния не читаем.
+        det = self.waypoints.detect(frame, read_distance=False).get(num)
+        if det is None:
+            return None
+        cfg = self.cfg.get('waypoint_nav') or {}
+        center = float(cfg.get('center_x', 960.0))
+        tol = float(cfg.get('tolerance_px', 30.0))
+        cap = int(cfg.get('steer_max_dx', 80))
+        gain = float(cfg.get('steer_gain', 0.9))
+        err = det.center_x - center
+        if abs(err) > tol:
+            dx = int(round(err * gain))
+            dx = max(-cap, min(cap, dx))
+            if 0 < abs(dx) < 6:
+                dx = 6 if dx > 0 else -6
+            self.log(f'{context}: метка {num} x={det.center_x:.0f} '
+                     f'(отклонение {err:+.0f} px) → мышь dx={dx:+d}.')
+            self.inputs.mouse_turn(dx, int(self.nav_cfg.get('micro_step', 36)),
+                                   float(self.nav_cfg.get('step_delay_seconds', 0.002)))
+        return det
+
+    def _wp_align(self, num: int, context: str, attempts: int = 60, proxy_marker=None):
+        """Развернуть камеру так, чтобы метка num встала в центр (x=center_x).
+
+        Если метки не видно на полосе — быстрый поиск поворотом мыши
+        (search_mouse_dx за импульс). Возвращает Waypoint или None.
+
+        proxy_marker используется только после возврата по метке 2: если метка
+        num полностью скрыта за соседней меткой (например, ① за ②), наводимся
+        по её видимому положению. Как только num снова видна, приоритет у неё.
+        """
+        cfg = self.cfg.get('waypoint_nav') or {}
+        center = float(cfg.get('center_x', 960.0))
+        tol = float(cfg.get('tolerance_px', 30.0))
+        search_dx = int(cfg.get('search_mouse_dx', 240))
+        settle = float(cfg.get('settle_seconds', 0.12))
+        search_settle = float(cfg.get('search_settle_seconds', 0.35))
+        cap = int(cfg.get('steer_max_dx', 80))
+        gain = float(cfg.get('steer_gain', 0.9))
+        micro = int(self.nav_cfg.get('micro_step', 36))
+        delay = float(self.nav_cfg.get('step_delay_seconds', 0.002))
+        proxy_radius = float(cfg.get('overlap_proxy_radius_px', 80.0))
+        proxy_logged = False
+        for _ in range(attempts):
+            self.controls.checkpoint(self.inputs)
+            frame = normalize_frame(self.screen.grab())
+            # Для наведения на метку расстояние над ней не требуется.
+            marks = self.waypoints.detect(frame, read_distance=False)
+            d = marks.get(num)
+            used_proxy = False
+            if d is None and proxy_marker is not None:
+                p = marks.get(proxy_marker)
+                # Только рядом с центром: значит ② и ① действительно сошлись
+                # на компасе, а не просто ② видна где-то в стороне.
+                if p is not None and abs(p.center_x - center) <= proxy_radius:
+                    d = p
+                    used_proxy = True
+                if used_proxy and not proxy_logged:
+                    self.log(f'{context}: метка {num} скрыта/совпадает с меткой {proxy_marker} — '
+                             f'навожусь по метке {proxy_marker} как по ориентиру.')
+                    proxy_logged = True
+            if d is not None:
+                err = d.center_x - center
+                if abs(err) <= tol:
+                    if used_proxy:
+                        self.log(f'{context}: ориентир {proxy_marker} в центре '
+                                 f'(x={d.center_x:.0f}); начинаю движение, метка {num} появится по пути.')
+                    else:
+                        self.log(f'{context}: метка {num} в центре (x={d.center_x:.0f}).')
+                    return d
+                dx = int(round(err * gain))
+                dx = max(-cap, min(cap, dx))
+                if 0 < abs(dx) < 6:
+                    dx = 6 if dx > 0 else -6
+                self.inputs.mouse_turn(dx, micro, delay)
+            else:
+                self.inputs.mouse_turn(search_dx, micro, delay)
+                self.controls.wait(search_settle, self.inputs)
+                continue
+            self.controls.wait(settle, self.inputs)
+        self.log(f'{context}: метка {num} не найдена за {attempts} попыток.')
+        return None
+
+    def _wp_align_retry(self, num: int, context: str, rounds: int = 3, proxy_marker=None):
+        """Несколько раундов _wp_align (поиск метки); None — не нашли."""
+        for k in range(rounds):
+            d = self._wp_align(num, context if k == 0 else f'{context} (попытка {k + 1})',
+                               proxy_marker=proxy_marker)
+            if d is not None:
+                return d
+            self.log(f'{context}: метка {num} не найдена (попытка {k + 1}/{rounds}).')
+        return None
+    def _wp_walk_to_boss(self, num: int = 1, timeout: float | None = None) -> bool:
+        """W+Shift к метке num (①) до появления полосы босса (+ extra секунд).
+
+        timeout=None — использовать boss_appear_timeout_seconds; число — явный
+        лимит активного времени (10 с для подхода после возврата по метке 2).
+        """
+        cfg = self.cfg
+        timeout = float(timeout if timeout is not None
+                        else cfg.get('boss_appear_timeout_seconds', 30.0))
+        extra = float(cfg.get('approach_after_bar_seconds', 0.0))
+        bar_need = max(1, int((cfg.get('boss_bar') or {}).get('confirm_frames', 2)))
+        wc = cfg.get('walk_center') or {}
+        interval = float(wc.get('interval_seconds', 0.5))
+        shift_repress = float(cfg.get('shift_repress_seconds', 3.0))
+        start = self.controls.active_time()
+        self.inputs.key_down('w')
+        self.controls.wait(float(cfg.get('shift_delay_seconds', 0.08)), self.inputs)
+        self.inputs.key_down('shift')
+        self.log(f'Подход к боссу: иду по метке компаса {num} (W+Shift, подруливание каждые {interval:.1f} с).')
+        self.log(f'  [ввод] зажаты: {sorted(self.inputs.keys_down)}')
+        bar_seen_at = None
+        bb_streak = 0
+        next_steer = 0.0
+        next_shift = shift_repress
+        stuck_after = float((cfg.get('waypoint_nav') or {}).get('stuck_seconds', 5.0))
+        shift_gap = float(cfg.get('shift_delay_seconds', 0.08))
+        last_dist = None
+        last_change = 0.0
+        prev_small = None
+        last_motion = 0.0
+        escape_scenario = 0
+        full_unstick = bool((cfg.get('waypoint_nav') or {}).get(
+            'unstick_three_stage_enabled', False))
+        try:
+            while True:
+                self.controls.checkpoint(self.inputs)
+                elapsed = self.controls.active_time() - start
+                if elapsed >= timeout:
+                    self.log(f'Подход: полоса босса не появилась за {timeout:.0f} с — стоп.')
+                    self._save_nav_photo(normalize_frame(self.screen.grab()), 'wp_approach_timeout')
+                    return False
+                frame = normalize_frame(self.screen.grab())
+                d_now = self.waypoints.detect(frame).get(num)
+                dist_now = d_now.distance if d_now is not None else None
+                distance_stuck = False
+                if dist_now is not None:
+                    if last_dist is None or dist_now != last_dist:
+                        last_dist = dist_now
+                        last_change = elapsed
+                    elif elapsed - last_change >= stuck_after:
+                        distance_stuck = True
+                small = cv2.cvtColor(cv2.resize(frame, (96, 54)), cv2.COLOR_BGR2GRAY).astype(np.float32)
+                if prev_small is not None and float(np.mean(np.abs(small - prev_small))) > 0.8:
+                    last_motion = elapsed
+                prev_small = small
+                motion_stuck = elapsed - last_motion >= stuck_after
+                if distance_stuck or motion_stuck:
+                    reasons = []
+                    if distance_stuck:
+                        reasons.append(f'расстояние до метки {num} не меняется '
+                                       f'({dist_now} м, {elapsed - last_change:.0f} с)')
+                    if motion_stuck:
+                        reasons.append(f'картинка не меняется ({elapsed - last_motion:.0f} с)')
+                    if full_unstick:
+                        self.log(f'Подход: застревание — {"; ".join(reasons)}; '
+                                 f'сценарий выхода {escape_scenario + 1}/4.')
+                        escape_scenario = self._wp_unstick(escape_scenario)
+                    else:
+                        self.log(f'Подход: застревание — {"; ".join(reasons)}; жму Space ×3.')
+                        self._wp_jump_unstick()
+                    # После манёвра снова бежим к цели и заново замеряем прогресс.
+                    self.inputs.key_down('w')
+                    self.controls.wait(shift_gap, self.inputs)
+                    self.inputs.key_down('shift')
+                    elapsed = self.controls.active_time() - start
+                    last_dist = None
+                    last_change = elapsed
+                    last_motion = elapsed
+                    prev_small = None
+                    next_shift = elapsed + shift_repress
+                    continue
+                if bar_seen_at is None:
+                    det = self.bossbar.analyze(frame)
+                    bb_streak = bb_streak + 1 if det.present else 0
+                    if bb_streak >= bar_need:
+                        bar_seen_at = elapsed
+                        label = ('босс подтверждён (имя + полоса)'
+                                 if self.bossbar.require_name else 'полоса босса появилась')
+                        self.log(f'Подход: {label} через {elapsed:.2f} с '
+                                 f'(подтверждений {bb_streak}/{bar_need}, {self._boss_diag(det)}).')
+                        self._save_nav_photo(frame, 'boss_confirmed')
+                        bar_cfg = cfg.get('boss_bar') or {}
+                        if bool(bar_cfg.get('engage_middle_click', False)):
+                            self.inputs.key_up('w')
+                            self.inputs.key_up('shift')
+                            self._engage_middle_target()
+                        if extra <= 0:
+                            return True
+                if bar_seen_at is not None and elapsed >= bar_seen_at + extra:
+                    self.log(f'Подход: добежал до босса (ещё {extra:.1f} с после полосы) — начинаю бой.')
+                    return True
+                if elapsed >= next_shift:
+                    self.inputs.key_up('shift')
+                    self.controls.wait(0.03, self.inputs)
+                    self.inputs.key_down('shift')
+                    self.log(f'  Shift перезажат повторно (каждые {shift_repress:.0f} с).')
+                    next_shift = elapsed + shift_repress
+                if elapsed >= next_steer:
+                    self._wp_steer_once(num, 'Вход к боссу (метка 1)', frame)
+                    next_steer = elapsed + interval
+                time.sleep(0.03)
+        finally:
+            self.inputs.key_up('w')
+            self.inputs.key_up('shift')
+
+    def _unstick_delay(self, seconds: float, jitter: bool) -> float:
+        """Небольшой случайный разброс длительности нажатия для выхода у метки 2."""
+        seconds = max(0.0, float(seconds))
+        if not jitter:
+            return seconds
+        wn = self.cfg.get('waypoint_nav') or {}
+        ratio = min(0.9, max(0.0, float(wn.get('unstick_jitter_ratio', 0.15))))
+        if ratio <= 0:
+            return seconds
+        return max(0.0, seconds * (1.0 + random.uniform(-ratio, ratio)))
+
+    def _wp_jump_unstick(self, jitter: bool = False) -> None:
+        """Space ×N на месте; W+Shift отпускаются, вызывающий код зажимает их снова."""
+        wn = self.cfg.get('waypoint_nav') or {}
+        jumps = max(1, int(wn.get('unstick_jumps', 3)))
+        hold = float(wn.get('unstick_jump_hold_seconds', 0.08))
+        pause = float(wn.get('unstick_jump_pause_seconds', 0.15))
+        self.inputs.key_up('w')
+        self.inputs.key_up('shift')
+        try:
+            for _ in range(jumps):
+                self.inputs.key_down('space')
+                self.controls.wait(self._unstick_delay(hold, jitter), self.inputs)
+                self.inputs.key_up('space')
+                self.controls.wait(self._unstick_delay(pause, jitter), self.inputs)
+        finally:
+            self.inputs.key_up('space')
+
+    def _wp_unstick(self, scenario: int = 0) -> int:
+        """Один из четырёх сценариев выхода из застревания.
+
+        0 — три прыжка на месте (Space ×3);
+        1 — шаг влево (A) с прыжком;
+        2 — шаг вправо (D) с прыжком;
+        3 — одновременно назад-влево (S+A) на unstick_sa_seconds (1.7 с).
+        Возвращает номер следующего сценария (0→1→2→3→0). Длительности немного
+        рандомизируются (unstick_jitter_ratio). W+Shift отпускаются; вызывающий
+        код снова зажимает их после манёвра.
+        """
+        wn = self.cfg.get('waypoint_nav') or {}
+        scenarios = 4
+        scenario = int(scenario) % scenarios
+        jumps = max(1, int(wn.get('unstick_jumps', 3)))
+        hold = float(wn.get('unstick_jump_hold_seconds', 0.08))
+        side_seconds = max(0.0, float(wn.get('unstick_side_seconds', 1.6)))
+        sa_seconds = max(0.0, float(wn.get('unstick_sa_seconds', 1.7)))
+        self.inputs.key_up('w')
+        self.inputs.key_up('shift')
+        try:
+            if scenario == 0:
+                self.log(f'  Выход [1/{scenarios}]: прыжки на месте Space ×{jumps}.')
+                self._wp_jump_unstick(jitter=True)
+            elif scenario in (1, 2):
+                side_key = 'a' if scenario == 1 else 'd'
+                side_name = 'влево' if scenario == 1 else 'вправо'
+                actual_side = self._unstick_delay(side_seconds, True)
+                self.log(f'  Выход [{scenario + 1}/{scenarios}]: {side_key.upper()} + прыжок, '
+                         f'{side_name} {actual_side:.2f} с.')
+                self.inputs.key_down(side_key)
+                self.inputs.key_down('space')
+                jump_hold = min(self._unstick_delay(hold, True), actual_side)
+                self.controls.wait(jump_hold, self.inputs)
+                self.inputs.key_up('space')
+                rest = actual_side - jump_hold
+                if rest > 0:
+                    self.controls.wait(rest, self.inputs)
+            else:
+                actual_sa = self._unstick_delay(sa_seconds, True)
+                self.log(f'  Выход [4/{scenarios}]: S+A одновременно, назад-влево '
+                         f'{actual_sa:.2f} с.')
+                self.inputs.key_down('s')
+                self.inputs.key_down('a')
+                try:
+                    self.controls.wait(actual_sa, self.inputs)
+                finally:
+                    self.inputs.key_up('a')
+                    self.inputs.key_up('s')
+            return (scenario + 1) % scenarios
+        finally:
+            self.inputs.key_up('space')
+            self.inputs.key_up('a')
+            self.inputs.key_up('d')
+            self.inputs.key_up('s')
+
+    def _wp_walk(self, num: int, context: str, timeout: float, stop_check,
+                 min_walk: float = 0.0, read_distance: bool = True) -> bool:
+        """W+Shift к метке num; stop_check(frame) -> True — остановиться.
+
+        Если расстояние или картинка не меняются stuck_seconds: для метки 2
+        в профиле с waypoint_nav.unstick_three_stage_enabled выполняем сценарии
+        Space×3 → A+прыжок → D+прыжок (с небольшим разбросом длительностей);
+        для остальных целей и профилей — только Space×3, как раньше.
+        Для метки 3: если пробежали её (расстояние выросло после близкого или
+        метка пропала после дистанции <= 5 м) — останавливаемся; дальше цикл
+        сам разворачивает камеру на метку 1.
+
+        read_distance=False — не читать цифры над метками (остановка по
+        исчезновению самой метки 2).
+        """
+        cfg = self.cfg
+        wc = cfg.get('walk_center') or {}
+        interval = float(wc.get('interval_seconds', 0.5))
+        shift_repress = float(cfg.get('shift_repress_seconds', 3.0))
+        shift_gap = float(cfg.get('shift_delay_seconds', 0.08))
+        stuck_after = float((cfg.get('waypoint_nav') or {}).get('stuck_seconds', 5.0))
+        start = self.controls.active_time()
+        self.inputs.key_down('w')
+        self.controls.wait(shift_gap, self.inputs)
+        self.inputs.key_down('shift')
+        self.log(f'{context}: иду W+Shift по метке компаса {num}, '
+                 f'подруливание каждые {interval:.1f} с.')
+        next_steer = 0.0
+        next_shift = shift_repress
+        last_dist = None
+        last_change = 0.0
+        min3 = None
+        prev_small = None
+        last_motion = 0.0
+        escape_scenario = 0
+        last_unstick_at = 0.0
+        full_unstick = bool((cfg.get('waypoint_nav') or {}).get(
+            'unstick_three_stage_enabled', False))
+        three_stage_unstick = (num == 2 and full_unstick)
+        unstick_fallback_after = float((cfg.get('waypoint_nav') or {}).get(
+            'unstick_fallback_seconds', 0.0))
+        try:
+            while True:
+                self.controls.checkpoint(self.inputs)
+                elapsed = self.controls.active_time() - start
+                if elapsed >= timeout:
+                    self.log(f'{context}: таймаут {timeout:.0f} с у метки {num} — стоп.')
+                    return False
+                if escape_scenario != 0 and elapsed - last_unstick_at >= 2.0 * stuck_after:
+                    escape_scenario = 0
+                frame = normalize_frame(self.screen.grab())
+                if elapsed >= min_walk and stop_check(frame):
+                    self.log(f'{context}: условие остановки выполнено (метка {num}).')
+                    return True
+                d_now = self.waypoints.detect(frame, read_distance=read_distance).get(num)
+                dist_now = d_now.distance if d_now is not None else None
+                distance_stuck = False
+                if dist_now is not None:
+                    if last_dist is None or dist_now != last_dist:
+                        last_dist = dist_now
+                        last_change = elapsed
+                    elif elapsed - last_change >= stuck_after:
+                        distance_stuck = True
+                small = cv2.cvtColor(cv2.resize(frame, (96, 54)), cv2.COLOR_BGR2GRAY).astype(np.float32)
+                if prev_small is not None and float(np.mean(np.abs(small - prev_small))) > 0.8:
+                    last_motion = elapsed
+                prev_small = small
+                motion_stuck = elapsed - last_motion >= stuck_after
+                # Страховка для метки 2: анимации травы/пыли/щита могут постоянно
+                # менять картинку, поэтому таймер без реального исчезновения метки
+                # заставляет пробовать сценарии выхода даже при «живой» картинке.
+                watchdog_stuck = (three_stage_unstick and unstick_fallback_after > 0 and
+                                  elapsed - last_unstick_at >= unstick_fallback_after)
+                if distance_stuck or motion_stuck or watchdog_stuck:
+                    reasons = []
+                    if distance_stuck:
+                        reasons.append(f'расстояние до метки {num} не меняется '
+                                       f'({dist_now} м, {elapsed - last_change:.0f} с)')
+                    if motion_stuck:
+                        reasons.append(f'картинка не меняется ({elapsed - last_motion:.0f} с)')
+                    if watchdog_stuck:
+                        reasons.append(f'страховочный таймер {unstick_fallback_after:g} с '
+                                       'без исчезновения метки 2')
+                    if full_unstick:
+                        self.log(f'{context}: застревание — {"; ".join(reasons)}; '
+                                 f'сценарий {escape_scenario + 1}/4.')
+                        escape_scenario = self._wp_unstick(escape_scenario)
+                        last_unstick_at = self.controls.active_time() - start
+                    else:
+                        self.log(f'{context}: застревание — {"; ".join(reasons)}; жму Space ×3.')
+                        self._wp_jump_unstick()
+                    # Снова бежим к метке num и заново замеряем прогресс.
+                    self.inputs.key_down('w')
+                    self.controls.wait(shift_gap, self.inputs)
+                    self.inputs.key_down('shift')
+                    elapsed = self.controls.active_time() - start
+                    last_dist = None
+                    last_change = elapsed
+                    last_motion = elapsed
+                    prev_small = None
+                    min3 = None
+                    next_shift = elapsed + shift_repress
+                    continue
+                # --- метка 3: проскочили (расстояние пошло вверх после близкого)
+                if num == 3:
+                    passed3 = False
+                    if dist_now is not None:
+                        if min3 is None or dist_now < min3:
+                            min3 = dist_now
+                        elif min3 <= 5 and dist_now > min3:
+                            passed3 = True
+                    elif min3 is not None and min3 <= 5:
+                        passed3 = True
+                    if passed3:
+                        self.log(f'{context}: метка 3 пройдена/исчезла (мин. {min3} м) — цикл сначала (разворот на 1).')
+                        return True
+                if elapsed >= next_shift:
+                    self.inputs.key_up('shift')
+                    self.controls.wait(0.03, self.inputs)
+                    self.inputs.key_down('shift')
+                    self.log(f'  Shift перезажат повторно (каждые {shift_repress:.0f} с).')
+                    next_shift = elapsed + shift_repress
+                if elapsed >= next_steer:
+                    self._wp_steer_once(num, context, frame)
+                    next_steer = elapsed + interval
+                time.sleep(0.03)
+        finally:
+            self.inputs.key_up('w')
+            self.inputs.key_up('shift')
+
+    def _wp_reached_water(self, frame) -> bool:
+        """Мы у воды: SIFT-эталон разворота или подсказка плавания (как в v5)."""
+        reached, score = self.boundary.reached(frame)
+        if reached:
+            self.log(f'Вода: кадр совпал с эталоном границы (SIFT {score:.0f}) — стоп у воды.')
+            return True
+        if self.swim_hint_tpl is not None:
+            hs = self._swim_hint_score(frame)
+            if hs >= float(self.cfg.get('swim_hint_threshold', 0.60)):
+                self.log(f'Вода: видна подсказка плавания (score {hs:.2f}) — стоп у воды.')
+                return True
+        return False
+
+    def _wp_close_to_marker(self, frame, num: int = 2, below: float = 10.0) -> bool:
+        d = self.waypoints.detect(frame).get(num)
+        if d is not None and d.distance is not None and d.distance < below:
+            self.log(f'Метка {num}: расстояние {d.distance} м < {below:.0f} м — переключаюсь.')
+            return True
+        return False
+
+    def _wp_go_to_marker2(self, context: str) -> bool:
+        """Найти ② и бежать к ней до исчезновения/дистанции; True — цель достигнута.
+
+        При waypoint_nav.return_to_marker2_retry_forever=true (профиль
+        Блуждающего) неудачный поиск/таймаут не фатален: пауза и повтор без
+        ограничения. Наружу выходят только StopRequested/FocusLost/FailSafe.
+        """
+        wn = self.cfg.get('waypoint_nav') or {}
+        close_m = float(wn.get('close_distance_m', 8.0))
+        marker_hidden_stop = bool(wn.get('stop_when_marker_hidden', False))
+        retry_forever = bool(wn.get('return_to_marker2_retry_forever', False))
+        retry_pause = float(wn.get('marker2_retry_pause_seconds', 1.0))
+        confirm_missing = max(1, int(wn.get('marker2_hidden_confirm_frames', 3)))
+        stop_text = ('исчезновения метки 2 с компаса' if marker_hidden_stop
+                     else f'расстояния < {close_m:g} м')
+        attempt = 0
+        while True:
+            attempt += 1
+            suffix = f' [попытка {attempt}]' if attempt > 1 else ''
+            self.log(f'{context}: иду к метке компаса 2 (жду {stop_text}){suffix}.')
+            if self._wp_align_retry(2, context) is None:
+                if not retry_forever:
+                    raise RuntimeError(f'{context}: метка 2 не найдена на компасе — цикл остановлен.')
+                self.log(f'{context}: метка 2 не найдена — пробую ещё раз через '
+                         f'{retry_pause:g} с.')
+                self.controls.wait(retry_pause, self.inputs)
+                continue
+
+            missing_streak = 0
+
+            def _stop_marker2(fr):
+                nonlocal missing_streak
+                d = self.waypoints.detect(fr, read_distance=not marker_hidden_stop).get(2)
+                if marker_hidden_stop:
+                    if d is None:
+                        missing_streak += 1
+                        if missing_streak < confirm_missing:
+                            return False
+                        self.log(f'Метка 2 исчезла с компаса ({confirm_missing} кадра подряд) — '
+                                 'останавливаюсь.')
+                        return True
+                    missing_streak = 0
+                    return False
+                if d is not None and d.distance is not None and d.distance < close_m:
+                    self.log(f'Метка 2: расстояние {d.distance} м < {close_m:.0f} м — переключаюсь.')
+                    return True
+                return False
+
+            # При остановке по исчезновению метки проверяем кадр сразу с первого
+            # шага; 2-секундная задержка нужна только старому режиму по расстоянию.
+            close = self._wp_walk(2, context, 60.0, _stop_marker2,
+                                  min_walk=0.0 if marker_hidden_stop else 2.0,
+                                  read_distance=not marker_hidden_stop)
+            if close:
+                return True
+            if marker_hidden_stop:
+                self.log('Метка 2: исчезновение не дождались за 60 с — возврат не завершён.')
+            else:
+                self.log(f'Метка 2: расстояние < {close_m:g} м не достигнуто за 60 с — '
+                         'возврат не завершён.')
+            if not retry_forever:
+                return False
+            self.log(f'{context}: возврат к метке 2 не завершён — пробую ещё раз через '
+                     f'{retry_pause:g} с.')
+            self.controls.wait(retry_pause, self.inputs)
+
+    def _cycle_waypoints(self, n: int):
+        """Цикл по меткам компаса (без YOLO).
+
+        Две метки: ① → бой → ② → исчезновение ② → сразу новый цикл.
+        Три метки: ① → бой → ② → ③ → вода/новый цикл.
+        """
+        cfg = self.cfg
+        self.log(f'===== Цикл {n} (навигация по меткам компаса) =====')
+        self._echo_war_done = False
+        self._turn_at_cycle_start()
+        self._maybe_heal('в начале нового цикла')
+        wn = cfg.get('waypoint_nav') or {}
+        two_markers = int(wn.get('markers', 3)) <= 2
+        wait_after_return = float(wn.get('boss_wait_after_return_seconds', 10.0))
+        # 1) к боссу по метке ①
+        # После возврата по ② метка ① может быть полностью скрыта под ней на
+        # компасе. В этом случае первый раз наводимся по видимой ② (они совпали).
+        proxy_marker = 2 if getattr(self, '_wp1_use_marker2_proxy', False) else None
+        after_return = proxy_marker == 2 and two_markers
+        self._wp1_use_marker2_proxy = False
+        recovery_attempts = 0
+        while True:
+            if self._wp_align_retry(1, 'Вход к боссу (метка 1)',
+                                    proxy_marker=proxy_marker) is None:
+                raise RuntimeError('Метка 1 не найдена на компасе — цикл остановлен.')
+            approach_timeout = wait_after_return if after_return else None
+            if self._wp_walk_to_boss(1, timeout=approach_timeout):
+                if bool((cfg.get('boss_bar') or {}).get('engage_middle_click', False)):
+                    # _engage_middle_target уже нажал СКМ и сразу зажал ЛКМ —
+                    # никаких пауз и повторных проверок HUD перед _fight().
+                    break
+                self.controls.wait(float(cfg.get('fight_start_delay_seconds', 0.12)), self.inputs)
+                if self._wait_for_boss_bar(float(cfg.get('boss_appear_timeout_seconds', 15.0))):
+                    break
+                self.log('Полоса босса пропала (ложное срабатывание) — продолжаю подход по метке 1.')
+                # Босс уже подтверждался, поэтому это не случай «выход не завершён».
+                after_return = False
+                continue
+            if not after_return or not two_markers:
+                raise RuntimeError('Полоса босса не появилась во время подхода по метке 1. '
+                                   'Проверьте положение/метку компаса; цикл остановлен.')
+            recovery_attempts += 1
+            self.log(f'Босс не появился за {wait_after_return:g} с после возврата — вероятно, '
+                     f'выход не завершён. Возвращаюсь к метке 2 '
+                     f'(попытка {recovery_attempts}, ограничения нет).')
+            while not self._wp_go_to_marker2('Повторный выход (босс не появился)'):
+                self.log('Повторный выход к метке 2 не завершён — пробую снова.')
+                self.controls.wait(float(wn.get('marker2_retry_pause_seconds', 1.0)), self.inputs)
+            self._maybe_heal('после повторного возврата к метке 2')
+            self._wp1_use_marker2_proxy = True
+            proxy_marker = 2
+            after_return = True
+            self.log('Повторный выход выполнен — снова иду к метке 1.')
+            continue
+        ok = self._fight()
+        self.inputs.release_all()
+        if not ok:
+            return False
+        self._reset_finish_state()
+        # Лечимся только после окончания боя, когда босс уже пропал.
+        self._maybe_heal('после окончания боя (босс пропал)')
+        self.controls.wait(float(cfg.get('post_kill_wait_seconds', 0.0)), self.inputs)
+
+        # 2) после победы — к метке ②. В двухметочном режиме ждём пропадания
+        # самой метки ② с компаса; цифры над ней не читаем.
+        returned = self._wp_go_to_marker2('После победы (метка 2)')
+        if not returned and two_markers:
+            raise RuntimeError('Не удалось дойти до метки 2 после победы — цикл остановлен.')
+
+        # Двухметочный профиль: после ② сразу начинаем новый цикл, без метки ③.
+        if two_markers:
+            self._wp1_use_marker2_proxy = True
+            self.log('Метка 2: цикл по 2 меткам завершён — начинаю новый цикл (разворот на 1).')
+            return True
+
+        # 3) метка ③ → когда расстояние до неё < 15 м — цикл сначала (разворот на ①)
+        if self._wp_align_retry(3, 'После метки 2 (метка 3)') is None:
+            raise RuntimeError('Метка 3 не найдена на компасе — цикл остановлен.')
+        close3_m = float(wn.get('close_distance_3_m', 15.0))
+        near3 = self._wp_walk(3, 'К метке 3 (до < 15 м)',
+                              float(cfg.get('return_walk_timeout_seconds', 45.0)),
+                              lambda fr: (self._wp_close_to_marker(fr, 3, close3_m)
+                                          or self._wp_reached_water(fr)))
+        if not near3:
+            self.log('Метка 3: расстояние < 15 м не достигнуто за отведённое время — цикл продолжен.')
+        return True
 
     def _compass_nudge(self, letter: str, context: str) -> None:
         """Динамическое удержание прицела: пока бот идёт, компасная буква цели
@@ -1069,13 +2052,18 @@ class BossFarmBot:
         if not bool(cfg.get('enabled', True)):
             return True
         deadline = self.controls.active_time() + max_seconds
+        need = max(1, int(cfg.get('confirm_frames', 1)))
+        hits = 0
         logged = False
         while True:
             self.controls.checkpoint(self.inputs)
             frame = normalize_frame(self.screen.grab())
-            if self.bossbar.present(frame):
+            det = self.bossbar.analyze(frame)
+            hits = hits + 1 if det.present else 0
+            if hits >= need:
                 if logged:
-                    self.log('Полоса босса появилась — начинаю бой.')
+                    self.log(f'Босс подтверждён (подтверждений {hits}/{need}, '
+                             f'{self._boss_diag(det)}) — начинаю бой.')
                 return True
             if self.controls.active_time() >= deadline:
                 return False
@@ -1157,7 +2145,7 @@ class BossFarmBot:
         echo_cfg = cfg.get('echo', {})
         death_cfg = cfg.get('death', {})
         bar_cfg = cfg.get('boss_bar', {})
-        death_label = str(death_cfg.get('label', 'Уничтожен: [Подводный клык]'))
+        death_label = str(death_cfg.get('label', 'Уничтожен: [Блуждающий Эйдос]'))
         timeout = float(cfg.get('fight_timeout_seconds', 100.0))
         poll = float(cfg.get('loop_pause_seconds', 0.004))
 
@@ -1181,11 +2169,18 @@ class BossFarmBot:
         echo_hold_seconds = float(echo_cfg.get('hold_on_appear_seconds', 0.0))
         echo_holding = False
         echo_hold_start = 0.0
-        echo_hold_done = False
+        echo_hold_triggered = False
         bar_enabled = bool(bar_cfg.get('enabled', True))
         bar_absent_limit = float(bar_cfg.get('abort_after_absent_seconds', 15.0))
+        name_sufficient_in_fight = bool(bar_cfg.get('fight_name_sufficient', False))
         bar_absent_since = None
-        last_loop = 0
+        ds_cfg = cfg.get('death_screen') or {}
+        death_screen_enabled = getattr(self, 'death_screen', None) is not None
+        death_screen_need = max(1, int(ds_cfg.get('confirm_hits', 2)))
+        death_screen_hits = 0
+        bar_absent_grace = (max(0.0, float(ds_cfg.get('boss_absent_grace_seconds', 2.0)))
+                            if death_screen_enabled else 0.0)
+        bar_absent_grace_logged = False
 
         try:
             while True:
@@ -1198,26 +2193,70 @@ class BossFarmBot:
                 if echo_holding and (now - echo_hold_start) >= echo_hold_seconds:
                     self.inputs.button_up('x2')
                     echo_holding = False
-                    echo_hold_done = True
                     self.log(f'  -> боковая кнопка мыши 5 (X2) отпущена '
                              f'(удержание {echo_hold_seconds:.1f} с).')
 
                 frame = normalize_frame(self.screen.grab())
+                if death_screen_enabled:
+                    ds = self.death_screen.detect(frame)
+                    if ds.visible:
+                        death_screen_hits += 1
+                        if death_screen_hits >= death_screen_need:
+                            self.log(f'Персонаж погиб (экран возрождения, score={ds.score:.2f}) — '
+                                     'останавливаю атаку и возрождаюсь.')
+                            self.inputs.button_up('left')
+                            if echo_holding:
+                                self.inputs.button_up('x2')
+                                echo_holding = False
+                            echo_seen = False
+                            echo_on = 0
+                            echo_hold_triggered = False
+                            death_screen_hits = 0
+                            death_hits = 0
+                            if not self._respawn_after_death():
+                                return False
+                            # После возрождения босс уже стоит с полосой:
+                            # ждём engage_delay_seconds, жмём СКМ и снова атакуем.
+                            self._engage_middle_target()
+                            self.inputs.button_down('left')
+                            start = self.controls.active_time()
+                            bar_absent_since = None
+                            bar_absent_grace_logged = False
+                            echo_seen = False
+                            echo_on = 0
+                            echo_hold_triggered = False
+                            last_press = -1e9
+                            self.log('Бой после возрождения: ЛКМ снова зажата.')
+                            continue
+                    else:
+                        death_screen_hits = 0
                 # 1) Echo prompt: cheap template first (primary, immediate reaction)
                 #    Then YOLO fallback is consulted inside detect().
                 det = self.echo.detect(frame)
-                if det.visible:
-                    echo_on += 1
+                _ew = bool((self.cfg.get('waypoint_nav') or {}).get('echo_war_once', False))
+                if det is not None and det.visible and _ew and not getattr(self, '_echo_war_done', False):
+                    self._echo_war_done = True
+                    self.log('Эхо войны: первое появление — 1 нажатие X2 (кнопка мыши 5).')
+                    self.inputs.tap('x2', 0.08)
+                if det.visible and not _ew:
                     if not echo_seen:
                         src = f'шаблон {det.template_score:.3f}' if det.source == 'template' \
                             else f'YOLO {det.yolo_conf:.3f}'
                         self.log(f'Подсказка «Эхо высокого утёса» появилась ({src}).')
-                    echo_seen = True
+                        echo_seen = True
+                        echo_on = 0
+                        echo_hold_triggered = False
+                    echo_on += 1
                     if echo_hold_seconds > 0:
-                        if (not echo_holding) and (not echo_hold_done) and echo_on >= echo_frames:
-                            self.inputs.button_down('x2')
-                            echo_holding = True
+                        # Каждое новое появление запускает/перезапускает удержание
+                        # 2.7 с. Если подсказка появилась снова, пока кнопка ещё
+                        # зажата, таймер продлевается от нового появления.
+                        if (not echo_hold_triggered) and echo_on >= echo_frames:
+                            if not echo_holding:
+                                self.inputs.button_down('x2')
+                                echo_holding = True
                             echo_hold_start = now
+                            echo_hold_triggered = True
                             self.log(f'  -> боковая кнопка мыши 5 (X2) зажата на '
                                      f'{echo_hold_seconds:.1f} с | template={det.template_score:.3f} '
                                      f'yolo={det.yolo_conf:.3f}')
@@ -1231,8 +2270,7 @@ class BossFarmBot:
                         self.log('Подсказка «Эхо высокого утёса» исчезла.')
                     echo_seen = False
                     echo_on = 0
-                    if not echo_holding:
-                        echo_hold_done = False
+                    echo_hold_triggered = False
 
                 # 2) Death banner: masked white-lettering template (primary)
                 #    + optional YOLO fallback. Require N consecutive readings.
@@ -1254,18 +2292,31 @@ class BossFarmBot:
 
                 # 3) Boss bar as a supporting safety signal
                 if bar_enabled:
-                    present = self.bossbar.present(frame)
-                    if present:
+                    bar_det = self.bossbar.analyze(frame)
+                    # На низком HP красное заполнение сужается и может стать
+                    # короче геометрического порога; имя босса остаётся
+                    # достаточным признаком, что бой ещё идёт.
+                    if bar_det.present or (name_sufficient_in_fight and bar_det.name_ok):
                         bar_absent_since = None
+                        bar_absent_grace_logged = False
                     else:
                         if bar_absent_since is None:
                             bar_absent_since = now
-                        elif now - bar_absent_since >= bar_absent_limit:
-                            self.log(f'Полоса босса отсутствует {now - bar_absent_since:.0f} с, '
-                                     f'а сообщение о победе не распознано. Безопасная остановка.')
-                            return False
+                            bar_absent_grace_logged = False
+                        else:
+                            absent_for = now - bar_absent_since
+                            if absent_for >= bar_absent_limit and not bar_absent_grace_logged:
+                                bar_absent_grace_logged = True
+                                if bar_absent_grace > 0:
+                                    self.log(f'Полоса босса отсутствует {absent_for:.1f} с — '
+                                             f'ещё жду возможный экран смерти '
+                                             f'{bar_absent_grace:g} с.')
+                            if (absent_for >= bar_absent_limit + bar_absent_grace and
+                                    death_screen_hits == 0):
+                                self.log(f'Полоса босса отсутствует {absent_for:.0f} с, '
+                                         f'а сообщение о победе не распознано. Безопасная остановка.')
+                                return False
 
-                last_loop = now
                 if poll > 0:
                     time.sleep(poll)
         finally:
@@ -1506,6 +2557,8 @@ class BossFarmBot:
 
     # -- one full cycle -----------------------------------------------------
     def _cycle(self, n: int):
+        if getattr(self, 'waypoints', None) is not None:
+            return self._cycle_waypoints(n)
         cfg = self.cfg
         self.log(f'===== Цикл {n} =====')
         if bool(cfg.get('walk_approach_until_boss_bar', False)):
@@ -1561,11 +2614,11 @@ class BossFarmBot:
             self.log('Детекция выхода не подтвердилась — продолжаю без точного разворота '
                      '(полагаюсь на детекцию во время ходьбы).')
 
-        if use_compass and not gate_done:
+        if gate_vision_on and not gate_done:
             self._center_exit_view()
 
         did_visual_return = False
-        if use_compass:
+        if gate_vision_on:
             did_visual_return = self._run_to_gate_visual_v2()
         if not did_visual_return:
             if bool(cfg.get('walk_return_until_boundary', False)):
@@ -1603,7 +2656,7 @@ class BossFarmBot:
             self.log('Разворот к входу — полагаюсь на детекцию входа (_align_to_gate ниже).')
 
         if bool(gv_cfg.get('enabled', False)) and bool(gv_cfg.get('use_entrance', True)):
-            self._align_to_gate(1, 'перед новым подходом')
+            self._entrance_phase_after_water()
 
         # Проверка «вышли или нет»: после разворота на N кадр должен совпадать
         # с исходной точкой (мост перед аркой, босс внутри — скриншоты
@@ -1622,7 +2675,8 @@ class BossFarmBot:
         self.controls.start()
         self.log('Бот готов. Разрешение 1920x1080, '
                  'персонаж — в стартовой точке маршрута approach.')
-        self.log('F10 — пауза/продолжить | F12 — стоп. '
+        self.log(f'{self.controls.pause_key.upper()} — пауза/продолжить | '
+                 f'{self.controls.stop_key.upper()} — стоп. '
                  'Аварийный стоп: курсор в левый верхний угол.')
         self.log(f'Эхо-детектор: шаблон={self.echo.use_template}, '
                  f'YOLO={"да" if self.echo.model is not None else "нет"} | '
@@ -1652,7 +2706,7 @@ class BossFarmBot:
                     break
             return 0
         except StopRequested:
-            self.log('Остановлено (F12).')
+            self.log(f'Остановлено ({self.controls.stop_key.upper()}).')
             return 0
         except FailSafeStop as exc:
             self.log(f'Аварийная остановка: {exc}.')
@@ -1674,25 +2728,28 @@ class BossFarmBot:
             self.log('Все зажатые кнопки и клавиши отпущены. Бот остановлен.')
 
     def _wait_for_start_signal(self) -> bool:
-        """Auto-start once the game window is in the foreground (or on F9).
+        """Auto-start once the game window is in the foreground (or by start hotkey).
 
         This removes the need to hit a global hotkey: after starting the batch
         file the user simply clicks the game window and the bot starts by
-        itself.  With ``auto_start_on_game_focus: false`` only F9 starts it.
+        itself.  With ``auto_start_on_game_focus: false`` only the configured
+        start key starts it.
         """
         auto = bool(self.cfg.get('auto_start_on_game_focus', True))
+        start_key = self.controls.start_key.upper()
+        stop_key = self.controls.stop_key.upper()
         if not auto:
-            self.log('F9 — старт. Переключитесь в окно игры и нажмите F9.')
+            self.log(f'{start_key} — старт. Переключитесь в окно игры и нажмите {start_key}.')
             return self.controls.wait_for_start()
         self.log('Жду окно игры: переключитесь в ArcheAge Chronicles — бот стартует сам. '
-                 '(F9 тоже работает, F12 — отмена.)')
+                 f'({start_key} тоже работает, {stop_key} — отмена.)')
         while not self.controls.stop_event.is_set():
             if self.controls.start_event.is_set():
                 self.controls.start_event.clear()
                 if self.controls.window_title.lower() in foreground_window_title().lower():
-                    self.log('Старт по F9 (окно игры в фокусе).')
+                    self.log(f'Старт по {start_key} (окно игры в фокусе).')
                     return True
-                self.log('F9 получен, но окно игры не в фокусе. '
+                self.log(f'{start_key} получен, но окно игры не в фокусе. '
                          'Переключитесь в ArcheAge Chronicles — старт произойдёт сам.')
                 continue
             title = foreground_window_title()
@@ -1718,11 +2775,38 @@ def main(argv=None) -> int:
         sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     except Exception:
         pass
+    if argv is None and len(sys.argv) == 1:
+        print('=== BossLoop bot ===')
+        print('Выбери босса:')
+        print('  1. Подводный клык')
+        print('  2. Блуждающий')
+        print('  0. Выход')
+        try:
+            choice = input('> ').strip()
+        except (EOFError, KeyboardInterrupt):
+            return 0
+        if choice in ('', '0'):
+            return 0
+        prof = {'1': 'podvodny_klyk', '2': 'bluzhdayushchiy'}.get(choice)
+        if prof is None:
+            print('Нет такого пункта.')
+            return 1
+        title = 'Подводный клык' if prof == 'podvodny_klyk' else 'Блуждающий'
+        print(f'Профиль: {title}')
+        print('  [Enter] — старт')
+        print('  [F8]    — старт в игре')
+        print('  [F10]   — пауза/продолжить')
+        print('  [F12]   — стоп')
+        try:
+            input('Enter — старт...')
+        except (EOFError, KeyboardInterrupt):
+            return 0
+        argv = ['--profile', prof]
     ap = argparse.ArgumentParser(description='CV-бот фарма боссов (ArcheAge Chronicles)')
     ap.add_argument('--cycles', type=int, default=0, help='остановиться после N циклов (0 = бесконечно)')
     ap.add_argument('--config', default=None,
                     help='путь к config.json (по умолчанию config.json или profiles/<profile>/config.json)')
-    ap.add_argument('--profile', default='podvodny_klyk',
+    ap.add_argument('--profile', default=None,
                     help='имя профиля босса: каталог profiles/<имя>/ '
                          '(config.json, assets, routes, model, logs)')
     args = ap.parse_args(argv)

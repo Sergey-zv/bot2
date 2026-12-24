@@ -12,11 +12,10 @@ if errorlevel 1 goto err
 .venv\Scripts\python.exe -m pip install --upgrade pip
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 if errorlevel 1 goto err
-echo Setup complete. Run install_nn.bat once, then run.bat / run_one_cycle.bat.
+echo Setup complete. Run run.bat (choose boss) or one of the run_*.bat scripts.
 pause
 exit /b 0
 :err
 echo Installation failed. Check Python and your internet connection.
 pause
 exit /b 1
-

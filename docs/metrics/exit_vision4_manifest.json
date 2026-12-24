@@ -1,0 +1,50 @@
+{
+ "counts_originals": {
+  "train": {
+   "exit": 28,
+   "entrance": 24,
+   "neg": 10
+  },
+  "val": {
+   "exit": 5,
+   "entrance": 6,
+   "neg": 2
+  }
+ },
+ "augmented_train": 260,
+ "val_names": [
+  "entr2_e0",
+  "entr2_e1",
+  "entr2_e2",
+  "entr2_e3",
+  "entr2_e4",
+  "entr2_e5",
+  "neg_ArcheAgeChronicles_IIFIQBLSZS.jpg",
+  "neg_ArcheAgeChronicles_ziKwnfwHgj.jpg",
+  "new_day_f02800",
+  "new_day_f02810",
+  "new_day_f02840",
+  "new_night_f11800",
+  "new_night_f11850"
+ ],
+ "negatives": [
+  "neg_ArcheAgeChronicles_2lLLxcvPho.jpg",
+  "neg_ArcheAgeChronicles_AttqJUYD9h.jpg",
+  "neg_ArcheAgeChronicles_il9vrNfr7q.jpg",
+  "neg_ArcheAgeChronicles_Pe7mNLShqD.jpg",
+  "neg_ArcheAgeChronicles_qZBmovGsJA.jpg",
+  "neg_ArcheAgeChronicles_ziKwnfwHgj.jpg",
+  "neg_ArcheAgeChronicles_IIFIQBLSZS.jpg",
+  "neg_ArcheAgeChronicles_O30McoL3DT.jpg",
+  "neg_ArcheAgeChronicles_jaJtOQf7A8.jpg",
+  "neg_ArcheAgeChronicles_n3IuN40Cta.jpg",
+  "neg_ArcheAgeChronicles_vqXlS5MJGY.jpg",
+  "neg_ArcheAgeChronicles_ywElCXREaf.jpg"
+ ],
+ "val_groups": [
+  "entrance_shots2 (entr2_e0..e5)",
+  "day video f02800,f02810,f02840",
+  "night video f11800,f11850",
+  "negatives: IIFIQBLSZS, ziKwnfwHgj"
+ ]
+}

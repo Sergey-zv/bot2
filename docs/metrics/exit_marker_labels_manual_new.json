@@ -1,0 +1,431 @@
+{
+ "ArcheAgeChronicles_5gfE4Bisih.jpg": {
+  "bbox": [
+   792,
+   287,
+   961,
+   417
+  ],
+  "center": [
+   876,
+   352
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_6oVxvnnnWA.jpg": {
+  "bbox": [
+   919,
+   270,
+   1043,
+   371
+  ],
+  "center": [
+   981,
+   320
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_8o9i3Hv3U6.jpg": {
+  "bbox": [
+   694,
+   251,
+   896,
+   422
+  ],
+  "center": [
+   795,
+   336
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_8tCm3dCygk.jpg": {
+  "bbox": [
+   869,
+   185,
+   1110,
+   416
+  ],
+  "center": [
+   989,
+   300
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_A0hXdpxpZt.jpg": {
+  "bbox": [
+   631,
+   218,
+   744,
+   311
+  ],
+  "center": [
+   687,
+   264
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_C8lVEdG2q5.jpg": {
+  "bbox": [
+   1388,
+   323,
+   1740,
+   625
+  ],
+  "center": [
+   1564,
+   474
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_E1UVKUUDtu.jpg": {
+  "bbox": [
+   1114,
+   308,
+   1356,
+   648
+  ],
+  "center": [
+   1235,
+   478
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_EH0K22O3PL.jpg": {
+  "bbox": [
+   811,
+   182,
+   919,
+   308
+  ],
+  "center": [
+   865,
+   245
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_EKtmrzpzw8.jpg": {
+  "bbox": [
+   764,
+   322,
+   965,
+   500
+  ],
+  "center": [
+   864,
+   411
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_EcB56JvDUy.jpg": {
+  "bbox": [
+   971,
+   198,
+   1074,
+   300
+  ],
+  "center": [
+   1022,
+   249
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_I7VDzwZgVG.jpg": {
+  "bbox": [
+   782,
+   240,
+   999,
+   426
+  ],
+  "center": [
+   890,
+   333
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_JOv8ojAppB.jpg": {
+  "bbox": [
+   808,
+   163,
+   948,
+   274
+  ],
+  "center": [
+   878,
+   218
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_MOLPLsYdzX.jpg": {
+  "bbox": [
+   1208,
+   283,
+   1576,
+   646
+  ],
+  "center": [
+   1392,
+   464
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_NNnGgxFEdC.jpg": {
+  "bbox": [
+   337,
+   254,
+   645,
+   503
+  ],
+  "center": [
+   491,
+   378
+  ],
+  "cls": "exit"
+ },
+ "ArcheAgeChronicles_RxCcma3PYe.jpg": {
+  "bbox": [
+   907,
+   272,
+   1022,
+   367
+  ],
+  "center": [
+   964,
+   319
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_S3n6T3Zze2.jpg": {
+  "bbox": [
+   827,
+   204,
+   976,
+   337
+  ],
+  "center": [
+   901,
+   270
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_bV8edJTt65.jpg": {
+  "bbox": [
+   708,
+   173,
+   840,
+   277
+  ],
+  "center": [
+   774,
+   225
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_cTHUshjKlK.jpg": {
+  "bbox": [
+   1011,
+   213,
+   1123,
+   300
+  ],
+  "center": [
+   1067,
+   256
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_kxLsb3Lno6.jpg": {
+  "bbox": [
+   820,
+   157,
+   1114,
+   391
+  ],
+  "center": [
+   967,
+   274
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_rS6sbe0ZCW.jpg": {
+  "bbox": [
+   857,
+   225,
+   979,
+   344
+  ],
+  "center": [
+   918,
+   284
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_wJ6lvffxoW.jpg": {
+  "bbox": [
+   1177,
+   160,
+   1327,
+   274
+  ],
+  "center": [
+   1252,
+   217
+  ],
+  "cls": "entrance"
+ },
+ "ArcheAgeChronicles_zSQCdQs2DF.jpg": {
+  "bbox": [
+   849,
+   217,
+   970,
+   322
+  ],
+  "center": [
+   909,
+   269
+  ],
+  "cls": "entrance"
+ },
+ "day_f02800.jpg": {
+  "bbox": [
+   939,
+   308,
+   1122,
+   509
+  ],
+  "center": [
+   1030,
+   408
+  ],
+  "cls": "exit"
+ },
+ "day_f04850.jpg": {
+  "bbox": [
+   898,
+   291,
+   1079,
+   450
+  ],
+  "center": [
+   988,
+   370
+  ],
+  "cls": "exit"
+ },
+ "night_f11800.jpg": {
+  "bbox": [
+   964,
+   200,
+   1157,
+   406
+  ],
+  "center": [
+   1060,
+   303
+  ],
+  "cls": "exit"
+ },
+ "night_f11850.jpg": {
+  "bbox": [
+   845,
+   188,
+   1041,
+   381
+  ],
+  "center": [
+   943,
+   284
+  ],
+  "cls": "exit"
+ },
+ "day_f01040.jpg": {
+  "bbox": [
+   745,
+   121,
+   1085,
+   383
+  ],
+  "center": [
+   915,
+   252
+  ],
+  "cls": "exit"
+ },
+ "day_f02810.jpg": {
+  "bbox": [
+   899,
+   304,
+   1060,
+   456
+  ],
+  "center": [
+   979,
+   380
+  ],
+  "cls": "exit"
+ },
+ "day_f02840.jpg": {
+  "bbox": [
+   776,
+   292,
+   984,
+   452
+  ],
+  "center": [
+   880,
+   372
+  ],
+  "cls": "exit"
+ },
+ "day_f04910.jpg": {
+  "bbox": [
+   896,
+   266,
+   1104,
+   448
+  ],
+  "center": [
+   1000,
+   357
+  ],
+  "cls": "exit"
+ },
+ "day_f04920.jpg": {
+  "bbox": [
+   996,
+   250,
+   1257,
+   469
+  ],
+  "center": [
+   1126,
+   359
+  ],
+  "cls": "exit"
+ },
+ "day_f04930.jpg": {
+  "bbox": [
+   979,
+   295,
+   1200,
+   497
+  ],
+  "center": [
+   1089,
+   396
+  ],
+  "cls": "exit"
+ },
+ "day_f04940.jpg": {
+  "bbox": [
+   947,
+   342,
+   1157,
+   540
+  ],
+  "center": [
+   1052,
+   441
+  ],
+  "cls": "exit"
+ }
+}

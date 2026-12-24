@@ -6,8 +6,9 @@ Three independent signals are produced from a 1920x1080 BGR screen grab:
   Primary: trained YOLOv8n model (model/echo_prompt.pt).
   Fast path / fallback: masked NCC template match on the dark text outline.
 * DeathDetector -- the YOLOv8n kill-banner model (model/death_msg.pt).
-* BossBarDetector -- a cheap colour/row heuristic that recognises the long red
-  boss health bar at the top of the screen (it is absent while travelling).
+* BossBarDetector -- recognises the boss HUD at the top of the screen.  Legacy
+  profiles use a red-row heuristic; the updated profile requires both the boss
+  name (masked template match) and a long solid red HP-bar block.
 
 All coordinates are in the 1920x1080 reference frame.  Frames of another size
 are resized by normalize_frame().
@@ -178,7 +179,7 @@ class DeathDetection:
 
 
 class DeathDetector:
-    """Detect the white 'Уничтожен: [Подводный клык]' victory banner.
+    """Detect the victory banner and, optionally, the persistent defeated emblem.
 
     Primary detector is a masked template match on the bright lettering.
     It is fast, stable across the whole 3-second fade of the banner and much
@@ -189,6 +190,10 @@ class DeathDetector:
     Template is the banner cut from v1 frame 1588 (x=676..1240, y=306..354).
     On all 6278 frames of the recordings the masked bright-text score is
     0.62..0.96 inside the ten kill banners and < 0.55 elsewhere; threshold 0.60.
+
+    For the second boss an optional auxiliary template matches the red emblem
+    above «Враг повержен». It stays visible during the fade when the big banner
+    has already become too faint for the main detector.
     """
 
     def __init__(self, cfg: dict, root: Path):
@@ -208,6 +213,16 @@ class DeathDetector:
         self.yolo_confidence = float(cfg.get('yolo_confidence', 0.5))
         self.imgsz = int(cfg.get('yolo_imgsz', 640))
         self.model_path = self.root / cfg.get('yolo_model_path', 'model/death_msg.pt')
+        self.use_emblem = bool(cfg.get('use_emblem', False))
+        self.emblem_threshold = float(cfg.get('emblem_threshold', 0.78))
+        self.emblem_roi = tuple(int(v) for v in cfg.get('emblem_roi', [800, 170, 1120, 330]))
+        self.emblem_template = None
+        if self.use_emblem:
+            emblem_path = self.root / cfg.get('emblem_template_path',
+                                               'assets/victory_emblem_template.png')
+            self.emblem_template = cv2.imread(str(emblem_path), cv2.IMREAD_GRAYSCALE)
+            if self.emblem_template is None:
+                raise FileNotFoundError(f'Victory emblem template not found: {emblem_path}')
         if self.use_yolo and self.model_path.exists():
             try:
                 from ultralytics import YOLO
@@ -223,6 +238,21 @@ class DeathDetector:
             return 0.0, None
         gray = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
         res = cv2.matchTemplate(gray, self.template, cv2.TM_CCOEFF_NORMED, mask=self.mask)
+        res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+        _, mx, _, loc = cv2.minMaxLoc(res)
+        return float(mx), (loc[0] + x0, loc[1] + y0)
+
+    def emblem_match(self, frame: np.ndarray):
+        if self.emblem_template is None:
+            return 0.0, None
+        x0, y0, x1, y1 = self.emblem_roi
+        h, w = frame.shape[:2]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+        th, tw = self.emblem_template.shape[:2]
+        if x1 - x0 < tw or y1 - y0 < th:
+            return 0.0, None
+        gray = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        res = cv2.matchTemplate(gray, self.emblem_template, cv2.TM_CCOEFF_NORMED)
         res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
         _, mx, _, loc = cv2.minMaxLoc(res)
         return float(mx), (loc[0] + x0, loc[1] + y0)
@@ -245,6 +275,10 @@ class DeathDetector:
         score, xy = self.template_match(frame)
         if score >= self.threshold:
             return DeathDetection(True, score, xy, 0.0, 'template')
+        if self.emblem_template is not None:
+            emblem_score, emblem_xy = self.emblem_match(frame)
+            if emblem_score >= self.emblem_threshold:
+                return DeathDetection(True, emblem_score, emblem_xy, 0.0, 'emblem')
         if self.model is not None:
             conf = self.yolo_match(frame)
             if conf >= self.yolo_confidence:
@@ -257,17 +291,65 @@ class DeathDetector:
         return self.template_match(frame)[0]
 
 
-class BossBarDetector:
-    """Detect the boss health bar from the concentrated red row at the top.
+@dataclass
+class DeathScreenReading:
+    visible: bool = False
+    score: float = 0.0
+    xy: tuple | None = None
 
-    During the fight a single scanline of the bar contains 550-700 saturated
-    red pixels; outside the fight the maximum is usually < 300.  A threshold of
-    430 validated on all 6278 frames of the three recordings.  This is only a
-    supporting signal for logging / arrival wait -- the victory decision and
-    the Echo prompt detection do not depend on it.
+
+class DeathScreenDetector:
+    """Recognise the resurrection screen shown after the player dies."""
+
+    def __init__(self, cfg: dict, root: Path):
+        self.cfg = cfg
+        self.threshold = float(cfg.get('threshold', 0.60))
+        self.roi = tuple(int(v) for v in cfg.get('roi', [100, 760, 850, 1000]))
+        path = Path(root) / cfg.get('template_path', 'assets/death_screen_template.png')
+        self.template = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if self.template is None:
+            raise FileNotFoundError(f'Death screen template not found: {path}')
+        ink = ((self.template > 150).astype(np.uint8) * 255)
+        self.mask = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+
+    def detect(self, frame: np.ndarray) -> DeathScreenReading:
+        x0, y0, x1, y1 = self.roi
+        h, w = frame.shape[:2]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+        th, tw = self.template.shape[:2]
+        if x1 - x0 < tw or y1 - y0 < th:
+            return DeathScreenReading()
+        gray = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        res = cv2.matchTemplate(gray, self.template, cv2.TM_CCOEFF_NORMED, mask=self.mask)
+        res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+        _, mx, _, loc = cv2.minMaxLoc(res)
+        score = float(mx)
+        xy = (x0 + loc[0], y0 + loc[1])
+        return DeathScreenReading(score >= self.threshold, score, xy)
+
+
+@dataclass
+class BossPresence:
+    present: bool = False
+    name_ok: bool = False
+    bar_ok: bool = False
+    name_score: float = 0.0
+    name_box: tuple | None = None
+    bar_box: tuple | None = None
+    redness: int = 0
+
+
+class BossBarDetector:
+    """Detect the boss HUD at the top of the screen.
+
+    Legacy profiles (``require_name`` не задан) use the old cheap heuristic:
+    a row of red pixels in the ROI.  If ``require_name=True`` the detector is
+    composite: it requires BOTH a masked template match of the boss name AND a
+    solid horizontal red HP-bar block.  This prevents random red pixels or a
+    single bright HUD element from being taken for a boss bar.
     """
 
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, root: Path | None = None):
         self.cfg = cfg
         self.left = int(cfg.get('left', 560))
         self.right = int(cfg.get('right', 1360))
@@ -275,15 +357,170 @@ class BossBarDetector:
         self.bottom = int(cfg.get('bottom', 170))
         self.min_red_row = int(cfg.get('min_red_row', 430))
 
-    def redness(self, frame: np.ndarray) -> int:
+        self.require_name = bool(cfg.get('require_name', False))
+        self.name_threshold = float(cfg.get('name_threshold', 0.55))
+        self.name_roi = tuple(int(v) for v in cfg.get('name_roi', [720, 45, 1200, 112]))
+        self.name_template = None
+        self.name_template_gray = None
+        self.name_mask = None
+
+        # HP bar geometry: after horizontal opening only wide solid red runs
+        # survive; then a connected component must look like a filled bar.
+        self.bar_min_width = max(2, int(cfg.get('bar_min_width_px', 32)))
+        self.bar_min_height = int(cfg.get('bar_min_height_px', 6))
+        self.bar_min_aspect = float(cfg.get('bar_min_aspect', 2.5))
+        self.bar_min_fill = float(cfg.get('bar_min_fill_ratio', 0.50))
+        self.bar_min_area = int(cfg.get('bar_min_area_px', 180))
+
+        if self.require_name:
+            base = Path(root) if root is not None else Path(__file__).resolve().parent
+            path = base / cfg.get('name_template_path', 'assets/boss_name_template.png')
+            tpl = cv2.imread(str(path), cv2.IMREAD_COLOR)
+            if tpl is None:
+                raise FileNotFoundError(f'Boss name template not found: {path}')
+            self.name_template = tpl
+            self.name_template_gray = cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY)
+            hsv = cv2.cvtColor(tpl, cv2.COLOR_BGR2HSV)
+            h, s, v = cv2.split(hsv)
+            ink = (((h < 15) | (h > 165)) & (s > 60) & (v > 95)).astype(np.uint8) * 255
+            self.name_mask = cv2.dilate(
+                ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+
+    def _red_mask(self, frame: np.ndarray):
         crop = frame[self.top:self.bottom, self.left:self.right]
+        if crop.size == 0:
+            return None
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
         h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
-        red = ((h < 12) | (h > 165)) & (s > 70) & (v > 60)
-        return int(red.sum(axis=1).max()) if red.size else 0
+        if self.require_name:
+            red = ((h < 15) | (h > 165)) & (s > 70) & (v > 40)
+        else:
+            # Preserve the legacy heuristic for the other boss profile.
+            red = ((h < 12) | (h > 165)) & (s > 70) & (v > 60)
+        return red.astype(np.uint8)
+
+    def redness(self, frame: np.ndarray) -> int:
+        red = self._red_mask(frame)
+        return int(red.sum(axis=1).max()) if red is not None else 0
+
+    def _bar_box_from_red(self, red) -> tuple | None:
+        if red is None or red.size == 0:
+            return None
+        kernel = np.ones((1, self.bar_min_width), np.uint8)
+        long_rows = cv2.morphologyEx(red, cv2.MORPH_OPEN, kernel)
+        n, _, stats, _ = cv2.connectedComponentsWithStats(long_rows, 8)
+        best = None
+        for i in range(1, n):
+            x, y, w, h, area = (int(v) for v in stats[i])
+            if w < self.bar_min_width or h < self.bar_min_height:
+                continue
+            if w / float(max(1, h)) < self.bar_min_aspect:
+                continue
+            if area < self.bar_min_area or area / float(max(1, w * h)) < self.bar_min_fill:
+                continue
+            if best is None or area > best[0]:
+                box = (self.left + x, self.top + y, self.left + x + w, self.top + y + h)
+                best = (area, box)
+        return best[1] if best is not None else None
+
+    def _name_match(self, frame: np.ndarray):
+        if self.name_template_gray is None:
+            return 0.0, None
+        x0, y0, x1, y1 = self.name_roi
+        h, w = frame.shape[:2]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+        th, tw = self.name_template_gray.shape[:2]
+        if x1 - x0 < tw or y1 - y0 < th:
+            return 0.0, None
+        gray = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        res = cv2.matchTemplate(gray, self.name_template_gray, cv2.TM_CCOEFF_NORMED,
+                                mask=self.name_mask)
+        res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+        _, mx, _, loc = cv2.minMaxLoc(res)
+        px, py = x0 + loc[0], y0 + loc[1]
+        return float(mx), (px, py, px + tw, py + th)
+
+    def analyze(self, frame: np.ndarray) -> BossPresence:
+        red = self._red_mask(frame)
+        redness = int(red.sum(axis=1).max()) if red is not None else 0
+        if not self.require_name:
+            return BossPresence(present=redness >= self.min_red_row, redness=redness)
+        bar_box = self._bar_box_from_red(red)
+        name_score, name_box = self._name_match(frame)
+        name_ok = name_score >= self.name_threshold
+        bar_ok = bar_box is not None
+        return BossPresence(present=name_ok and bar_ok, name_ok=name_ok, bar_ok=bar_ok,
+                            name_score=name_score, name_box=name_box, bar_box=bar_box,
+                            redness=redness)
 
     def present(self, frame: np.ndarray) -> bool:
-        return self.redness(frame) >= self.min_red_row
+        return self.analyze(frame).present
+
+
+@dataclass
+class HealthReading:
+    ok: bool = False
+    ratio: float | None = None
+    fill_px: int = 0
+    rows: int = 0
+    box: tuple | None = None
+
+
+class PlayerHealthDetector:
+    """Read the player's red HP bar at the bottom HUD (1920x1080).
+
+    The bar is filled from the left; its full width is 484 px in the reference
+    frame.  Rows whose longest red run starts at the known left edge vote with
+    their fill width; the median is used so a few noisy rows do not matter.
+    """
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.roi = tuple(int(v) for v in cfg.get('roi', [400, 958, 920, 982]))
+        self.bar_left = int(cfg.get('bar_left_x', 415))
+        self.full_width = max(1, int(cfg.get('bar_full_width_px', 484)))
+        self.min_fill_width = max(1, int(cfg.get('min_fill_width_px', 1)))
+        self.left_tolerance = max(0, int(cfg.get('left_tolerance_px', 4)))
+
+    def read(self, frame: np.ndarray) -> HealthReading:
+        x0, y0, x1, y1 = self.roi
+        h, w = frame.shape[:2]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+        if x1 - x0 <= 0 or y1 - y0 <= 0:
+            return HealthReading()
+        roi = frame[y0:y1, x0:x1]
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        hh, ss, vv = cv2.split(hsv)
+        red = ((hh < 15) | (hh > 165)) & (ss > 70) & (vv > 60)
+        widths = []
+        boxes = []
+        for row in range(red.shape[0]):
+            xs = np.flatnonzero(red[row])
+            if len(xs) == 0:
+                continue
+            runs = np.split(xs, np.where(np.diff(xs) > 1)[0] + 1)
+            for run in runs:
+                start = x0 + int(run[0])
+                end = x0 + int(run[-1]) + 1
+                if abs(start - self.bar_left) > self.left_tolerance:
+                    continue
+                eff_start = max(start, self.bar_left)
+                width = min(end, self.bar_left + self.full_width) - eff_start
+                if width < self.min_fill_width:
+                    continue
+                widths.append(width)
+                boxes.append((eff_start, y0 + row, eff_start + width, y0 + row + 1))
+        if not widths:
+            return HealthReading()
+        fill = int(round(float(np.median(widths))))
+        ratio = min(1.0, max(0.0, fill / float(self.full_width)))
+        tolerance = max(3, int(0.05 * fill))
+        good = [box for box, width in zip(boxes, widths) if abs(width - fill) <= tolerance]
+        if not good:
+            good = boxes
+        box = (min(b[0] for b in good), min(b[1] for b in good),
+               max(b[2] for b in good), max(b[3] for b in good))
+        return HealthReading(True, ratio, fill, len(widths), box)
 
 
 @dataclass
@@ -451,6 +688,7 @@ class GateDetector:
     def __init__(self, cfg: dict, root: Path):
         self.cfg = cfg
         self.root = Path(root)
+        self.enabled = bool(cfg.get('enabled', True))
         self.confidence = float(cfg.get('confidence', 0.25))
         self.imgsz = int(cfg.get('imgsz', 480))
         self.augment = bool(cfg.get('augment', False))
@@ -467,13 +705,13 @@ class GateDetector:
         self.model_path = self.root / cfg.get('model_path', 'model/gate.pt')
         self.model = None
         self.model_error = ''
-        if self.model_path.exists():
+        if self.enabled and self.model_path.exists():
             try:
                 from ultralytics import YOLO
                 self.model = YOLO(str(self.model_path))
             except Exception as exc:
                 self.model_error = str(exc)
-        else:
+        elif self.enabled:
             self.model_error = f'model not found: {self.model_path}'
 
     def _raw(self, frame: np.ndarray, imgsz: int, floor: float):
@@ -694,3 +932,140 @@ class ExitEntranceDetector:
             if best is None or cfd > best[4]:
                 best = (x1, y1, x2, y2, cfd, c)
         return best
+
+
+@dataclass
+class Waypoint:
+    """Пронумерованная метка на полосе компаса (① ② ③) + расстояние над ней."""
+    number: int
+    center_x: float
+    score: float = 1.0
+    distance: int | None = None
+
+
+class WaypointReader:
+    """Метки 1/2/3 на компасе и расстояние (например «19m») над активной меткой.
+
+    Метка — белое кольцо с цифрой (y≈86–140, x 500–1400). Шаблоны нарезаны из
+    скриншотов владельца: assets/wp_marker_{1,2,3}.png (48x48, grayscale) и
+    assets/wp_digit_{0,1,2,3,5,6,9}.png (20x20, grayscale) для цифр дистанции.
+    """
+
+    ROI = (500, 60, 1400, 180)
+
+    def __init__(self, root):
+        from pathlib import Path
+        self.root = Path(root)
+        self.marker_tpl = {}
+        for p in sorted((self.root / 'assets').glob('wp_marker_*.png')):
+            parts = p.stem.split('_')
+            if len(parts) < 3 or not parts[2].isdigit():
+                continue
+            d = int(parts[2])
+            t = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
+            if t is not None:
+                self.marker_tpl.setdefault(d, []).append(t)
+        self.digit_tpl = {}
+        for p in sorted((self.root / 'assets').glob('wp_digit_*.png')):
+            t = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
+            if t is not None:
+                self.digit_tpl[p.stem.split('_')[-1]] = cv2.resize(t, (20, 20))
+
+    def available(self) -> bool:
+        return len(self.marker_tpl) == 3 and len(self.digit_tpl) >= 5
+
+    def _read_distance(self, gray, top: int, cx: int):
+        """Прочитать число («19m» → 19) из полосы над меткой. None — не распознано.
+
+        Пробуем тёмный фон (белый текст) и светлый фон (тёмный текст): во втором
+        случае инвертируем полосу. На снегу/тумане текст тёмный.
+        """
+        y0 = max(0, top - 45)
+        x0 = max(0, cx - 40)
+        band = gray[y0:top - 4, x0:cx + 40]
+        if band.shape[0] < 10 or band.shape[1] < 20:
+            return None
+        for invert in (False, True):
+            bnd = (255 - band) if invert else band
+            for tv in (160, 190, 210, 230, 245):
+                _, th = cv2.threshold(bnd, tv, 255, cv2.THRESH_BINARY)
+                nl, lab, st, _ = cv2.connectedComponentsWithStats(th, 8)
+                comps = [(int(st[i][0]), int(st[i][1]), int(st[i][2]), int(st[i][3]), int(st[i][4]))
+                         for i in range(1, nl)]
+                comps = [c for c in comps if c[4] >= 6 and c[2] >= 3 and c[3] >= 5 and c[1] > 15]
+                comps.sort()
+                txt = ''
+                saw_m = False
+                ok = True
+                for c in comps:
+                    if c[2] >= 12 and c[3] <= 8:      # буква m
+                        saw_m = True
+                        break
+                    crop = cv2.resize(bnd[c[1]:c[1] + c[3], c[0]:c[0] + c[2]], (20, 20))
+                    sc, d = max((float(cv2.matchTemplate(crop, t, cv2.TM_CCOEFF_NORMED)[0, 0]), d)
+                                for d, t in self.digit_tpl.items())
+                    if sc < 0.5:
+                        ok = False
+                        break
+                    txt += d
+                if ok and saw_m and txt:
+                    try:
+                        return int(txt)
+                    except ValueError:
+                        pass
+        return None
+
+    def detect(self, frame, read_distance: bool = True) -> dict:
+        """→ {номер метки: Waypoint}. Метки, которых нет на полосе, не попадут в словарь.
+
+        read_distance=False — только найти метки и их x; цифры расстояния не читать.
+        """
+        out = {}
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        x0, y0, x1, y1 = self.ROI
+        roi = gray[y0:y1, x0:x1]
+        _, th = cv2.threshold(roi, 190, 255, cv2.THRESH_BINARY)
+        cnts, _ = cv2.findContours(th, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for c in cnts:
+            x, y, w, h = cv2.boundingRect(c)
+            a = cv2.contourArea(c)
+            if not (18 <= w <= 40 and 18 <= h <= 40 and a / float(w * h) >= 0.6):
+                continue
+            g = cv2.resize(roi[y:y + h, x:x + w], (48, 48))
+            scores = {d: max(float(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED)[0, 0]) for t in ts)
+                      for d, ts in self.marker_tpl.items()}
+            d = max(scores, key=scores.get)
+            if scores[d] < 0.75:
+                continue
+            cx = x0 + x + w / 2.0
+            top = y0 + y
+            dist = self._read_distance(gray, top, int(cx)) if read_distance else None
+            wp = Waypoint(d, cx, scores[d], dist)
+            if d not in out or wp.score > out[d].score:
+                out[d] = wp
+
+        # --- СВЕТЛЫЙ ФОН (туман/снег/небо): метки тёмные на белом.
+        if not out:
+            th2 = (roi < 190).astype(np.uint8) * 255
+            cnts2, _ = cv2.findContours(th2, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for c in cnts2:
+                x, y, w, h = cv2.boundingRect(c)
+                if w < 14 or h < 14 or w > 60 or h > 65:
+                    continue
+                if h > w + 3:          # контур слит с текстом сверху — берём нижний квадрат
+                    y = y + h - w
+                    h = w
+                if not (18 <= w <= 44 and 18 <= h <= 44):
+                    continue
+                g = cv2.resize(roi[y:y + h, x:x + w], (48, 48))
+                scores = {d: max(float(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED)[0, 0]) for t in ts)
+                          for d, ts in self.marker_tpl.items()}
+                d = max(scores, key=scores.get)
+                if scores[d] < 0.75:
+                    continue
+                cx = x0 + x + w / 2.0
+                dist = self._read_distance(gray, y0 + y, int(cx)) if read_distance else None
+                wp = Waypoint(d, cx, scores[d], dist)
+                if d not in out or wp.score > out[d].score:
+                    out[d] = wp
+        return out

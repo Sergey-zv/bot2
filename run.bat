@@ -1,8 +1,8 @@
-﻿@echo off
+@echo off
 chcp 65001 >nul
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
-  echo First run install.bat and install_nn.bat
+  echo First run install.bat
   pause
   exit /b 1
 )
@@ -14,7 +14,6 @@ if errorlevel 1 (
   if errorlevel 1 pause
   exit /b
 )
-echo Podvodny Klyk farm loop. Keep this window open. Click the game window to start automatically.
-.venv\Scripts\python.exe bot.py --profile podvodny_klyk
+title BossLoop bot
+.venv\Scripts\python.exe bot.py
 pause
-
