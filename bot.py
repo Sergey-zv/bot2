@@ -39,6 +39,7 @@ from pynput.mouse import Button, Controller as MouseController
 import win_input
 from vision import (BoundaryDetector, BossBarDetector, CompassReader, DeathDetector,
                     DeathScreenDetector, EchoPromptDetector, FinishPromptDetector, GateDetector,
+                    TabPromptDetector,
                     CompassReading, ExitEntranceDetector, PlayerHealthDetector,
                     StartPointDetector, WaypointReader, normalize_frame)
 
@@ -170,6 +171,11 @@ class InputController:
         if not win_input.mouse_move_relative(int(dx), 0, micro_step, delay):
             raise OSError(f'SendInput не выполнил поворот мыши dx={dx}')
 
+    def mouse_pitch(self, dy: int, micro_step: int = 36, delay: float = 0.002):
+        """Вертикальное движение мыши (pitch камеры): dy<0 — камера вверх."""
+        if not win_input.mouse_move_relative(0, int(dy), micro_step, delay):
+            raise OSError(f'SendInput не выполнил pitch мыши dy={dy}')
+
     # -- pause snapshot -----------------------------------------------------
     def suspend(self):
         """Remember what is held, then release everything for a pause."""
@@ -246,6 +252,14 @@ class FailSafeStop(Exception):
 
 class FocusLost(Exception):
     pass
+
+
+class CharDeath(Exception):
+    """Экран смерти замечен во время ходьбы/наведения (вне _fight).
+
+    Ловится в _cycle: бот возрождается, ищет метку компаса и возвращается
+    в бой/цикл, вместо того чтобы «бежать трупом» до таймаута.
+    """
 
 
 def foreground_window_title() -> str:
@@ -527,15 +541,33 @@ def play_route(name: str, inputs: InputController, controls: Controls, cfg: dict
 # ---------------------------------------------------------------------------
 # Bot logic
 # ---------------------------------------------------------------------------
+# Классы/стили атаки, выбираемые при запуске ДО выбора профиля босса.
+# Комбо воина/мага/луника будут добавлены позже: пока все классы атакуют
+# как варвар (СКМ-энге́йдж + ЛКМ зажата весь бой, у Мула — со стамина-гейтом).
+FIGHT_CLASSES = {
+    'barbarian': 'Варвар',
+    'warrior': 'Воин',
+    'mage': 'Маг',
+    'lunatic': 'Луник',
+}
+
+
 class BossFarmBot:
-    def __init__(self, cfg: dict, log: Logger, profile_root=None):
+    def __init__(self, cfg: dict, log: Logger, profile_root=None, fight_class='barbarian'):
         self.cfg = cfg
         self.log = log
         self.profile_root = Path(profile_root) if profile_root is not None else ROOT
+        # Класс/стиль боя, выбранный при запуске (--class). Комбо воина/мага/
+        # луника позже; пока все атакуют как варвар (см. FIGHT_CLASSES).
+        self.fight_class = fight_class if fight_class in FIGHT_CLASSES else 'barbarian'
         self.logs_dir = getattr(log, 'dir', ROOT / 'logs')
         self.inputs = InputController(cfg, log)
         self.controls = Controls(cfg, log)
         self.echo = EchoPromptDetector(cfg.get('echo', {}), self.profile_root)
+        tab_cfg = cfg.get('tab_prompt') or {}
+        self.tab_prompt_cfg = tab_cfg
+        self.tab_prompt = (TabPromptDetector(tab_cfg, self.profile_root)
+                           if bool(tab_cfg.get('enabled', False)) else None)
         self.death = DeathDetector(cfg.get('death', {}), self.profile_root)
         ds_cfg = cfg.get('death_screen') or {}
         self.death_screen_cfg = ds_cfg
@@ -587,7 +619,7 @@ class BossFarmBot:
             return f'red_row={det.redness}'
         return (f'имя={det.name_score:.3f} (порог {self.bossbar.name_threshold:.2f}), '
                 f'полоса={"bbox=" + str(det.bar_box) if det.bar_box else "нет"}, '
-                f'red_row={det.redness}')
+                f'сильная={getattr(det, "strong_bar", False)}, red_row={det.redness}')
 
     def _maybe_heal(self, context: str, frame=None, max_attempts: int | None = None,
                     verbose: bool = True) -> bool:
@@ -610,12 +642,37 @@ class BossFarmBot:
                 self.log(f'HP персонажа {pct:.1f}% ({reading.fill_px}/{self.player_health.full_width} px) '
                          f'≥ {threshold_pct:.1f}% ({context}) — лечение не нужно.')
             return False
+        # Подтверждение низкого HP: одиночное «низкое» чтение часто ложное.
+        # Сразу после разворота камеры на 175° полоса HP ещё не проявилась
+        # (HUD fade-in), детектор видит почти пустую полосу при визуально
+        # полном HP — и бот жал «1» при полных HP. Перечитываем полосу
+        # confirm_readings раз с паузой confirm_delay_seconds; лечим только
+        # если ВСЕ чтения ниже порога.
+        confirm_delay = max(0.0, float(self.heal_cfg.get('confirm_delay_seconds', 0.45)))
+        confirm_readings = max(1, int(self.heal_cfg.get('confirm_readings', 2)))
+        confirmed = reading
+        for _ci in range(1, confirm_readings):
+            self.controls.checkpoint(self.inputs)
+            if confirm_delay > 0:
+                self.controls.wait(confirm_delay, self.inputs)
+            again = self.player_health.read(normalize_frame(self.screen.grab()))
+            if not again.ok or again.ratio is None:
+                if verbose:
+                    self.log(f'HP персонажа: повторное чтение не удалось ({context}) — '
+                             'лечение пропущено, вслепую не жму.')
+                return False
+            if again.ratio >= threshold:
+                if verbose:
+                    self.log(f'HP персонажа {again.ratio * 100.0:.1f}% ≥ {threshold_pct:.1f}% '
+                             f'({context}) — первое чтение было ложным, лечение не нужно.')
+                return False
+            confirmed = again
         key = str(self.heal_cfg.get('key', '1')).lower()
         hold = float(self.heal_cfg.get('hold_seconds', 0.08))
         verify_delay = max(0.0, float(self.heal_cfg.get('verify_delay_seconds', 0.35)))
         attempts = max(1, int(max_attempts if max_attempts is not None
                               else self.heal_cfg.get('max_attempts', 3)))
-        current = reading
+        current = confirmed
         for attempt in range(1, attempts + 1):
             self.log(f'HP персонажа {current.ratio * 100.0:.1f}% '
                      f'({current.fill_px}/{self.player_health.full_width} px) '
@@ -629,10 +686,16 @@ class BossFarmBot:
             if verify_delay > 0:
                 self.controls.wait(verify_delay, self.inputs)
             after = self.player_health.read(normalize_frame(self.screen.grab()))
+            rereads = 0
+            while (not after.ok or after.ratio is None) and rereads < 2:
+                rereads += 1
+                if confirm_delay > 0:
+                    self.controls.wait(confirm_delay, self.inputs)
+                after = self.player_health.read(normalize_frame(self.screen.grab()))
             if not after.ok or after.ratio is None:
                 self.log(f'HP: не удалось проверить лечение после {key} ({context}) — '
-                         'пробую ещё раз.')
-                continue
+                         'повторно вслепую не жму, лечение прервано.')
+                return False
             if after.ratio >= threshold:
                 self.log(f'HP персонажа {after.ratio * 100.0:.1f}% ≥ {threshold_pct:.1f}% — '
                          f'лечение сработало ({context}).')
@@ -648,28 +711,84 @@ class BossFarmBot:
                  f'({context}).')
         return False
 
-    def _respawn_after_death(self) -> bool:
-        """Нажать F на экране смерти и дождаться возвращения полосы босса."""
+    def _death_hits(self, frame, hits: int) -> int:
+        """Увеличить счётчик кадров экрана смерти; при confirm_hits — CharDeath.
+
+        Используется в циклах ходьбы/наведения: если персонаж погиб вне боя
+        (например, на подходе к боссу), бот раньше этого не замечал и бежал
+        дальше до таймаута. Исключение ловится в _cycle и уходит в
+        восстановление после смерти (_recover_cycle_after_death).
+        """
+        ds = getattr(self, 'death_screen', None)
+        if ds is None:
+            return 0
+        need = max(1, int((getattr(self, 'death_screen_cfg', {}) or {}).get('confirm_hits', 2)))
+        if ds.detect(frame).visible:
+            hits += 1
+            if hits >= need:
+                raise CharDeath('экран возрождения во время ходьбы/наведения')
+            return hits
+        return 0
+
+    def _respawn_after_death(self):
+        """F на экране смерти → полоса босса; если её нет — поиск метки компаса.
+
+        Возвращает:
+          'boss'    — полоса босса снова видна (можно снова атаковать);
+          'marker1' — полосы нет, но на компасе есть метка 1;
+          'marker2' — полосы нет и метки 1 нет, но есть метка 2;
+          False     — не возродились / ничего не нашли за respawn_timeout_seconds.
+
+        После возрождения персонаж может оказаться в другой точке и смотреть
+        не туда, поэтому пассивно ждать полосу босса бессмысленно (старое
+        поведение): после respawn_bar_grace_seconds без полосы бот поворачивает
+        камеру шагами search_mouse_dx, на каждом шаге проверяя полосу босса и
+        метки компаса. Метка 1 в приоритете; метка 2 засчитывается только если
+        за полный оборот (360°) метки 1 не было.
+        """
         cfg = self.death_screen_cfg
         key = str(cfg.get('respawn_key', 'f')).lower()
         hold = max(0.0, float(cfg.get('respawn_key_hold_seconds', 0.08)))
         repeat = max(0.05, float(cfg.get('respawn_key_repeat_seconds', 1.0)))
-        timeout = float(cfg.get('respawn_timeout_seconds', 20.0))
+        timeout = float(cfg.get('respawn_timeout_seconds', 60.0))
+        grace = max(0.0, float(cfg.get('respawn_bar_grace_seconds', 6.0)))
         bar_need = max(1, int((self.cfg.get('boss_bar') or {}).get('confirm_frames', 3)))
+        wn = self.cfg.get('waypoint_nav') or {}
+        search_dx = int(wn.get('search_mouse_dx', 240))
+        search_settle = float(wn.get('search_settle_seconds', 0.35))
+        micro = int(self.cfg.get('turn_mouse_micro_step', 36))
+        step_delay = float(self.cfg.get('turn_mouse_step_delay_seconds', 0.002))
+        # dx=3600 ≈ 180°, полный оборот ≈ 7200.
+        steps_per_circle = max(1, int(-(-7200 // max(1, abs(search_dx)))))
         start = self.controls.active_time()
         next_key = start
         hud_hits = 0
+        presses = 0
+        bar_absent_since = None
+        searching = False
+        seen_marker2 = False
+        step_in_circle = 0
+        marker1_hits = 0
+        marker2_hits = 0
         while True:
             self.controls.checkpoint(self.inputs)
             now = self.controls.active_time()
             if now - start >= timeout:
-                self.log(f'Возрождение: полоса босса не вернулась за {timeout:g} с '
-                         f'после {key.upper()}.')
+                self.log(f'Возрождение: полоса босса не вернулась и метки не найдены '
+                         f'за {timeout:g} с после {key.upper()} (нажатий {key.upper()}: {presses}).')
+                self._save_nav_photo(normalize_frame(self.screen.grab()), 'respawn_timeout')
                 return False
             frame = normalize_frame(self.screen.grab())
-            ds = self.death_screen.detect(frame)
-            if ds.visible:
+            ds = (self.death_screen.detect(frame)
+                  if getattr(self, 'death_screen', None) is not None else None)
+            if ds is not None and ds.visible:
                 hud_hits = 0
+                bar_absent_since = None
+                searching = False
+                seen_marker2 = False
+                step_in_circle = 0
+                marker1_hits = 0
+                marker2_hits = 0
                 if now >= next_key:
                     self.log(f'Возрождение: жму {key.upper()} (возродиться поблизости).')
                     self.inputs.key_down(key)
@@ -677,16 +796,117 @@ class BossFarmBot:
                         self.controls.wait(hold, self.inputs)
                     finally:
                         self.inputs.key_up(key)
+                    presses += 1
                     now = self.controls.active_time()
                     next_key = now + repeat
-            else:
-                det = self.bossbar.analyze(frame)
-                hud_hits = hud_hits + 1 if det.present else 0
-                if hud_hits >= bar_need:
-                    self.log(f'Возрождение выполнено: полоса босса снова видна '
-                             f'({hud_hits}/{bar_need} подтверждений).')
-                    return True
+                self.controls.wait(0.05, self.inputs)
+                continue
+            det = self.bossbar.analyze(frame)
+            hud_hits = hud_hits + 1 if det.present else 0
+            if hud_hits >= bar_need:
+                self.log(f'Возрождение выполнено: полоса босса снова видна '
+                         f'({hud_hits}/{bar_need} подтверждений).')
+                return 'boss'
+            if det.present:
+                bar_absent_since = None
+            elif bar_absent_since is None:
+                bar_absent_since = now
+            if not searching:
+                absent_for = (now - bar_absent_since) if bar_absent_since is not None else 0.0
+                if absent_for >= grace:
+                    searching = True
+                    self.log(f'Возрождение: полоса босса не появилась за {grace:g} с — '
+                             'ищу метки компаса (сначала метку 1, если её нет — метку 2).')
+                    if getattr(self, 'waypoints', None) is None:
+                        self.log('Возрождение: WaypointReader недоступен — поиск меток невозможен.')
+            if searching:
+                marks = {}
+                if getattr(self, 'waypoints', None) is not None:
+                    marks = self.waypoints.detect(frame, read_distance=False)
+                # Метку засчитываем только после 2 кадров подряд: одиночное
+                # срабатывание на краю компаса бывает ложным, и наведение на
+                # такую метку потом не сходится (цикл 146: поиск нашёл метку 1,
+                # а _wp_align_retry не смог зацентрировать её за 3 раунда).
+                if 1 in marks:
+                    marker1_hits += 1
+                    if marker1_hits >= 2:
+                        self.log('Возрождение: полосы босса нет, но метка 1 на компасе — '
+                                 'иду к боссу по метке 1.')
+                        return 'marker1'
+                else:
+                    marker1_hits = 0
+                if 2 in marks:
+                    marker2_hits += 1
+                    if marker2_hits >= 2:
+                        seen_marker2 = True
+                else:
+                    marker2_hits = 0
+                self.inputs.mouse_turn(search_dx, micro, step_delay)
+                self.controls.wait(search_settle, self.inputs)
+                step_in_circle += 1
+                if step_in_circle >= steps_per_circle:
+                    step_in_circle = 0
+                    if seen_marker2:
+                        self.log('Возрождение: за полный оборот метки 1 не было, '
+                                 'но есть метка 2 — выхожу к метке 2 и иду к боссу заново.')
+                        return 'marker2'
+                    self.log('Возрождение: полный оборот — меток 1/2 не видно, продолжаю поиск.')
+                continue
             self.controls.wait(0.05, self.inputs)
+
+    def _goto_boss_from_marker(self, marker: str) -> bool:
+        """Дойти до босса от метки, найденной после возрождения.
+
+        marker='marker1': сначала пробуем навестись на метку 1 (один раунд
+        поиска) и подойти к боссу обычным подходом. Если метка 1 не
+        подтвердилась (ложное срабатывание при поиске или она скрыта за
+        меткой 2) либо подход не дал полосу босса — откатываемся к пути
+        через метку 2, а не останавливаем бота сразу.
+        marker='marker2': сразу путь через метку 2.
+        В обоих случаях _wp_walk_to_boss при engage_middle_click сам жмёт
+        СКМ и зажимает ЛКМ; без engage бой начнёт _fight.
+        """
+        if marker == 'marker1':
+            self.log('Возрождение: иду к боссу по метке 1.')
+            if self._wp_align_retry(1, 'Возрождение → вход к боссу (метка 1)',
+                                    rounds=1) is not None:
+                if self._wp_walk_to_boss(1):
+                    return True
+                self.log('Возрождение: подход по метке 1 не дал полосу босса — '
+                         'пробую через метку 2.')
+            else:
+                self.log('Возрождение: метка 1 не подтвердилась при наведении — '
+                         'пробую через метку 2.')
+        return self._goto_via_marker2()
+
+    def _goto_via_marker2(self) -> bool:
+        """Выйти к метке 2 (точка исчезновения = старт цикла), затем к боссу.
+
+        Сначала одна быстрая проверка, что метка 2 вообще видна с текущей
+        позиции: если нет — сразу False, чтобы не крутиться в бесконечном
+        retry_forever цикле _wp_go_to_marker2 там, где меток на компасе нет
+        (например, возродились в помещении).
+        """
+        wn = self.cfg.get('waypoint_nav') or {}
+        self.log('Возрождение: выхожу к метке 2, затем снова иду к боссу.')
+        if self._wp_align_retry(2, 'Возрождение → поиск метки 2', rounds=1) is None:
+            self.log('Возрождение: метка 2 с текущей позиции не видна.')
+            return False
+        guard = 0
+        while not self._wp_go_to_marker2('Возрождение → метка 2'):
+            guard += 1
+            if guard > 5:
+                self.log('Возрождение: не удалось выйти к метке 2.')
+                return False
+            self.controls.wait(float(wn.get('marker2_retry_pause_seconds', 1.0)), self.inputs)
+        self._maybe_heal('после возрождения у метки 2')
+        self._wp1_use_marker2_proxy = True
+        if self._wp_align_retry(1, 'Возрождение → вход к боссу (метка 1)',
+                                proxy_marker=2) is None:
+            self.log('Возрождение: метка 1 не найдена после выхода к метке 2.')
+            return False
+        timeout = float(wn.get('boss_wait_after_return_seconds', 10.0))
+        return self._wp_walk_to_boss(1, timeout=timeout)
 
     def _turn_at_cycle_start(self) -> None:
         """Фиксированный разворот камеры в начале каждого цикла (по умолчанию 175°)."""
@@ -1139,9 +1359,11 @@ class BossFarmBot:
         delay = float(self.nav_cfg.get('step_delay_seconds', 0.002))
         proxy_radius = float(cfg.get('overlap_proxy_radius_px', 80.0))
         proxy_logged = False
+        death_hits = 0
         for _ in range(attempts):
             self.controls.checkpoint(self.inputs)
             frame = normalize_frame(self.screen.grab())
+            death_hits = self._death_hits(frame, death_hits)
             # Для наведения на метку расстояние над ней не требуется.
             marks = self.waypoints.detect(frame, read_distance=False)
             d = marks.get(num)
@@ -1199,6 +1421,7 @@ class BossFarmBot:
                         else cfg.get('boss_appear_timeout_seconds', 30.0))
         extra = float(cfg.get('approach_after_bar_seconds', 0.0))
         bar_need = max(1, int((cfg.get('boss_bar') or {}).get('confirm_frames', 2)))
+        stop_marker_m = float(cfg.get('boss_stop_distance_m', 3.0))
         wc = cfg.get('walk_center') or {}
         interval = float(wc.get('interval_seconds', 0.5))
         shift_repress = float(cfg.get('shift_repress_seconds', 3.0))
@@ -1210,6 +1433,10 @@ class BossFarmBot:
         self.log(f'  [ввод] зажаты: {sorted(self.inputs.keys_down)}')
         bar_seen_at = None
         bb_streak = 0
+        bb_first_at = None
+        min_marker_dist = None
+        marker_stop_streak = 0
+        marker_missing_streak = 0
         next_steer = 0.0
         next_shift = shift_repress
         stuck_after = float((cfg.get('waypoint_nav') or {}).get('stuck_seconds', 5.0))
@@ -1221,15 +1448,17 @@ class BossFarmBot:
         escape_scenario = 0
         full_unstick = bool((cfg.get('waypoint_nav') or {}).get(
             'unstick_three_stage_enabled', False))
+        death_hits = 0
         try:
             while True:
                 self.controls.checkpoint(self.inputs)
                 elapsed = self.controls.active_time() - start
-                if elapsed >= timeout:
+                if elapsed >= timeout and bar_seen_at is None:
                     self.log(f'Подход: полоса босса не появилась за {timeout:.0f} с — стоп.')
                     self._save_nav_photo(normalize_frame(self.screen.grab()), 'wp_approach_timeout')
                     return False
                 frame = normalize_frame(self.screen.grab())
+                death_hits = self._death_hits(frame, death_hits)
                 d_now = self.waypoints.detect(frame).get(num)
                 dist_now = d_now.distance if d_now is not None else None
                 distance_stuck = False
@@ -1239,6 +1468,15 @@ class BossFarmBot:
                         last_change = elapsed
                     elif elapsed - last_change >= stuck_after:
                         distance_stuck = True
+                if dist_now is not None:
+                    min_marker_dist = (dist_now if min_marker_dist is None
+                                       else min(min_marker_dist, dist_now))
+                    marker_missing_streak = 0
+                    marker_stop_streak = (marker_stop_streak + 1
+                                          if dist_now <= stop_marker_m else 0)
+                else:
+                    marker_missing_streak += 1
+                    marker_stop_streak = 0
                 small = cv2.cvtColor(cv2.resize(frame, (96, 54)), cv2.COLOR_BGR2GRAY).astype(np.float32)
                 if prev_small is not None and float(np.mean(np.abs(small - prev_small))) > 0.8:
                     last_motion = elapsed
@@ -1267,26 +1505,79 @@ class BossFarmBot:
                     last_change = elapsed
                     last_motion = elapsed
                     prev_small = None
+                    min_marker_dist = None
+                    marker_stop_streak = 0
+                    marker_missing_streak = 0
                     next_shift = elapsed + shift_repress
                     continue
+                # Фолбэк остановки по метке: полоса так и не подтвердилась (босс
+                # сбоку/за спиной, имя мерцает ниже порога и сбрасывает серию),
+                # а метка уже достигнута. Без этого бот пробегал босса насквозь
+                # до таймаута подхода. Срабатывание: 2 чтения <= stop_marker_m
+                # подряд ИЛИ метка пропала после чтения <= stop_marker_m+2 м
+                # (проход точки: текст/кольцо гаснут на самой точке).
+                if bar_seen_at is None and marker_stop_streak >= 2:
+                    self.log(f'Подход: полоса босса не подтверждена, но метка {num} '
+                             f'достигнута (мин. {min_marker_dist} м) — останавливаюсь '
+                             'у босса по метке.')
+                    bar_cfg = cfg.get('boss_bar') or {}
+                    if bool(bar_cfg.get('engage_middle_click', False)):
+                        self.inputs.key_up('w')
+                        self.inputs.key_up('shift')
+                        self._engage_middle_target()
+                    return True
+                if (bar_seen_at is None and marker_missing_streak >= 2
+                        and min_marker_dist is not None
+                        and min_marker_dist <= stop_marker_m + 2.0):
+                    self.log(f'Подход: полоса босса не подтверждена, но метка {num} '
+                             f'достигнута (мин. {min_marker_dist} м) — останавливаюсь '
+                             'у босса по метке.')
+                    bar_cfg = cfg.get('boss_bar') or {}
+                    if bool(bar_cfg.get('engage_middle_click', False)):
+                        self.inputs.key_up('w')
+                        self.inputs.key_up('shift')
+                        self._engage_middle_target()
+                    return True
                 if bar_seen_at is None:
                     det = self.bossbar.analyze(frame)
-                    bb_streak = bb_streak + 1 if det.present else 0
+                    if det.present:
+                        if bb_streak == 0:
+                            bb_first_at = elapsed
+                        bb_streak += 1
+                    else:
+                        bb_streak = 0
+                        bb_first_at = None
                     if bb_streak >= bar_need:
-                        bar_seen_at = elapsed
+                        # Добег (extra) отсчитывается от ПЕРВОГО появления полосы,
+                        # а не от кадра подтверждения: лаг подтверждения плавает
+                        # от периода цикла и давал разброс точки остановки.
+                        bar_seen_at = bb_first_at if bb_first_at is not None else elapsed
                         label = ('босс подтверждён (имя + полоса)'
                                  if self.bossbar.require_name else 'полоса босса появилась')
                         self.log(f'Подход: {label} через {elapsed:.2f} с '
-                                 f'(подтверждений {bb_streak}/{bar_need}, {self._boss_diag(det)}).')
+                                 f'(впервые видна в {bar_seen_at:.2f} с, подтверждений '
+                                 f'{bb_streak}/{bar_need}, {self._boss_diag(det)}).')
                         self._save_nav_photo(frame, 'boss_confirmed')
-                        bar_cfg = cfg.get('boss_bar') or {}
-                        if bool(bar_cfg.get('engage_middle_click', False)):
-                            self.inputs.key_up('w')
-                            self.inputs.key_up('shift')
-                            self._engage_middle_target()
                         if extra <= 0:
+                            bar_cfg = cfg.get('boss_bar') or {}
+                            if bool(bar_cfg.get('engage_middle_click', False)):
+                                self.inputs.key_up('w')
+                                self.inputs.key_up('shift')
+                                self._engage_middle_target()
                             return True
+                        # extra > 0: не останавливаемся и не жмём СКМ сейчас —
+                        # добегаем ещё extra секунд (подруливание продолжается),
+                        # engage — в ветке истечения extra ниже.
+                        _rem = max(0.0, bar_seen_at + extra - elapsed)
+                        self.log(f'Подход: полоса подтверждена — добег после первого '
+                                 f'появления: осталось ~{_rem:.1f} с без остановки, '
+                                 'СКМ после остановки.')
                 if bar_seen_at is not None and elapsed >= bar_seen_at + extra:
+                    bar_cfg = cfg.get('boss_bar') or {}
+                    if bool(bar_cfg.get('engage_middle_click', False)):
+                        self.inputs.key_up('w')
+                        self.inputs.key_up('shift')
+                        self._engage_middle_target()
                     self.log(f'Подход: добежал до босса (ещё {extra:.1f} с после полосы) — начинаю бой.')
                     return True
                 if elapsed >= next_shift:
@@ -1388,8 +1679,10 @@ class BossFarmBot:
             self.inputs.key_up('s')
 
     def _wp_walk(self, num: int, context: str, timeout: float, stop_check,
-                 min_walk: float = 0.0, read_distance: bool = True) -> bool:
-        """W+Shift к метке num; stop_check(frame) -> True — остановиться.
+                 min_walk: float = 0.0, read_distance: bool = True,
+                 sprint: bool = True) -> bool:
+        """W(+Shift) к метке num; stop_check(frame) -> True — остановиться.
+        sprint=False — идти шагом без Shift (не нажимать и не перезажимать).
 
         Если расстояние или картинка не меняются stuck_seconds: для метки 2
         в профиле с waypoint_nav.unstick_three_stage_enabled выполняем сценарии
@@ -1411,9 +1704,10 @@ class BossFarmBot:
         start = self.controls.active_time()
         self.inputs.key_down('w')
         self.controls.wait(shift_gap, self.inputs)
-        self.inputs.key_down('shift')
-        self.log(f'{context}: иду W+Shift по метке компаса {num}, '
-                 f'подруливание каждые {interval:.1f} с.')
+        if sprint:
+            self.inputs.key_down('shift')
+        self.log(f'{context}: иду {"W+Shift" if sprint else "W без Shift (шагом)"} '
+                 f'по метке компаса {num}, подруливание каждые {interval:.1f} с.')
         next_steer = 0.0
         next_shift = shift_repress
         last_dist = None
@@ -1425,6 +1719,7 @@ class BossFarmBot:
         last_unstick_at = 0.0
         full_unstick = bool((cfg.get('waypoint_nav') or {}).get(
             'unstick_three_stage_enabled', False))
+        death_hits = 0
         three_stage_unstick = (num == 2 and full_unstick)
         unstick_fallback_after = float((cfg.get('waypoint_nav') or {}).get(
             'unstick_fallback_seconds', 0.0))
@@ -1438,6 +1733,7 @@ class BossFarmBot:
                 if escape_scenario != 0 and elapsed - last_unstick_at >= 2.0 * stuck_after:
                     escape_scenario = 0
                 frame = normalize_frame(self.screen.grab())
+                death_hits = self._death_hits(frame, death_hits)
                 if elapsed >= min_walk and stop_check(frame):
                     self.log(f'{context}: условие остановки выполнено (метка {num}).')
                     return True
@@ -1481,7 +1777,8 @@ class BossFarmBot:
                     # Снова бежим к метке num и заново замеряем прогресс.
                     self.inputs.key_down('w')
                     self.controls.wait(shift_gap, self.inputs)
-                    self.inputs.key_down('shift')
+                    if sprint:
+                        self.inputs.key_down('shift')
                     elapsed = self.controls.active_time() - start
                     last_dist = None
                     last_change = elapsed
@@ -1503,7 +1800,7 @@ class BossFarmBot:
                     if passed3:
                         self.log(f'{context}: метка 3 пройдена/исчезла (мин. {min3} м) — цикл сначала (разворот на 1).')
                         return True
-                if elapsed >= next_shift:
+                if sprint and elapsed >= next_shift:
                     self.inputs.key_up('shift')
                     self.controls.wait(0.03, self.inputs)
                     self.inputs.key_down('shift')
@@ -1537,8 +1834,76 @@ class BossFarmBot:
             return True
         return False
 
+    def _wp_tap_to_marker2(self, context: str, timeout: float) -> bool:
+        """Фаза 2 возврата к метке 2: короткими нажатиями W (тап без Shift)
+        идти к точке, пока метка 2 не исчезнет с компаса (или дистанция не
+        станет < close_distance_m в дистанционном режиме). Между нажатиями —
+        подруливание по компасу (_wp_steer_once); когда метка пропала,
+        дожидаемся confirm_missing кадров уже без нажатий — стоп на точке.
+        """
+        wn = self.cfg.get('waypoint_nav') or {}
+        tap_on = max(0.02, float(wn.get('marker2_tap_on_seconds', 0.25)))
+        tap_off = max(0.0, float(wn.get('marker2_tap_off_seconds', 0.15)))
+        hidden_stop = bool(wn.get('stop_when_marker_hidden', False))
+        confirm_missing = max(1, int(wn.get('marker2_hidden_confirm_frames', 3)))
+        close_m = float(wn.get('close_distance_m', 8.0))
+        start = self.controls.active_time()
+        missing = 0
+        death_hits = 0
+        pulses = 0
+        while True:
+            self.controls.checkpoint(self.inputs)
+            if self.controls.active_time() - start >= timeout:
+                self.log(f'{context}: шагами W (тап) до метки 2 не дошли за '
+                         f'{timeout:g} с (нажатий W: {pulses}).')
+                return False
+            frame = normalize_frame(self.screen.grab())
+            death_hits = self._death_hits(frame, death_hits)
+            d = self.waypoints.detect(frame, read_distance=not hidden_stop).get(2)
+            if hidden_stop:
+                if d is None:
+                    missing += 1
+                    if missing >= confirm_missing:
+                        self.log(f'Метка 2 исчезла с компаса ({confirm_missing} кадра подряд) — '
+                                 'точка достигнута шагами W, новый цикл.')
+                        return True
+                    # Метка пропала: подтверждение — сразу следующим кадром,
+                    # без ожидания tap_off и без новых нажатий W.
+                    self.controls.wait(0.03, self.inputs)
+                    continue
+                missing = 0
+                self._wp_steer_once(2, context, frame)
+            else:
+                if d is not None and d.distance is not None and d.distance < close_m:
+                    self.log(f'Метка 2: расстояние {d.distance} м < {close_m:.0f} м — переключаюсь.')
+                    return True
+                if d is not None:
+                    self._wp_steer_once(2, context, frame)
+            # Короткое нажатие W — один шаг; отпустить и передышка.
+            self.inputs.key_down('w')
+            try:
+                self.controls.wait(tap_on, self.inputs)
+            finally:
+                self.inputs.key_up('w')
+            pulses += 1
+            if tap_off > 0:
+                self.controls.wait(tap_off, self.inputs)
+
     def _wp_go_to_marker2(self, context: str) -> bool:
-        """Найти ② и бежать к ней до исчезновения/дистанции; True — цель достигнута.
+        """Найти ② и бежать к ней; True — точка метки достигнута.
+
+        Финиш возврата — исчезновение метки 2 с компаса (или расстояние <
+        close_distance_m в дистанционном режиме). При заданном
+        waypoint_nav.marker2_finish_distances_m (например, [5, 6]) на подходе
+        есть промежуточная точка: как только над меткой устойчиво
+        (marker2_finish_confirm_frames кадров подряд) читается ровно столько
+        метров — и перед этим уже виделась зона <=25 м (защита от ложного
+        OCR «6» издалека), — Shift отпускается и персонаж доходит короткими
+        нажатиями W (тап без Shift, фаза 2; длительности —
+        marker2_tap_on_seconds/marker2_tap_off_seconds, лимит —
+        marker2_finish_walk_timeout_seconds)
+        до самой точки; разворот/новый цикл — только после исчезновения
+        метки с компаса.
 
         При waypoint_nav.return_to_marker2_retry_forever=true (профиль
         Блуждающего) неудачный поиск/таймаут не фатален: пауза и повтор без
@@ -1550,8 +1915,25 @@ class BossFarmBot:
         retry_forever = bool(wn.get('return_to_marker2_retry_forever', False))
         retry_pause = float(wn.get('marker2_retry_pause_seconds', 1.0))
         confirm_missing = max(1, int(wn.get('marker2_hidden_confirm_frames', 3)))
-        stop_text = ('исчезновения метки 2 с компаса' if marker_hidden_stop
-                     else f'расстояния < {close_m:g} м')
+        finish_list = wn.get('marker2_finish_distances_m')
+        if finish_list is not None:
+            finish_set = {float(v) for v in finish_list}
+        elif wn.get('marker2_finish_distance_m') is not None:
+            finish_set = {float(wn['marker2_finish_distance_m'])}
+        else:
+            finish_set = set()
+        finish_label = '/'.join(f'{v:g}' for v in sorted(finish_set))
+        finish_confirm = max(1, int(wn.get('marker2_finish_confirm_frames', 2)))
+        walk_timeout = float(wn.get('marker2_finish_walk_timeout_seconds', 20.0))
+        sprint_walk_timeout = float(wn.get('marker2_walk_timeout_seconds', 60.0))
+        want_distance = (not marker_hidden_stop) or bool(finish_set)
+        if finish_set:
+            stop_text = (f'ровно {finish_label} м над меткой 2 -> шагами W (тап) '
+                         f'({finish_confirm} кадра подряд), затем исчезновение метки 2')
+        elif marker_hidden_stop:
+            stop_text = 'исчезновения метки 2 с компаса'
+        else:
+            stop_text = f'расстояния < {close_m:g} м'
         attempt = 0
         while True:
             attempt += 1
@@ -1566,17 +1948,48 @@ class BossFarmBot:
                 continue
 
             missing_streak = 0
+            finish_streak = 0
+            seen_zone = False
+            switch_to_walk = False
+            prev_dist = None
 
-            def _stop_marker2(fr):
-                nonlocal missing_streak
-                d = self.waypoints.detect(fr, read_distance=not marker_hidden_stop).get(2)
+            def _stop_sprint(fr):
+                nonlocal missing_streak, finish_streak, seen_zone, switch_to_walk, prev_dist
+                d = self.waypoints.detect(fr, read_distance=want_distance).get(2)
+                if finish_set:
+                    if d is not None and d.distance is not None:
+                        dist_f = float(d.distance)
+                        if dist_f <= 25 and dist_f not in finish_set:
+                            seen_zone = True
+                        # Финиш: чтение из набора ИЛИ проскок ниже набора сразу
+                        # после чтения <= max(набора) (кадры на спринте могут
+                        # перескочить 7/8 м между опросами; шаблонов цифр 7/8
+                        # в проекте нет). Одно ложное «1 м» после чтения >max
+                        # финишем не считается — нужна нисходящая цепочка.
+                        in_finish = dist_f in finish_set or (
+                            dist_f < min(finish_set) and prev_dist is not None
+                            and prev_dist <= max(finish_set))
+                        if in_finish:
+                            finish_streak += 1
+                            if finish_streak >= finish_confirm and seen_zone:
+                                switch_to_walk = True
+                                self.log(f'Метка 2: над меткой {dist_f:g} м '
+                                         f'(финиш {finish_label}, {finish_streak} кадра подряд) '
+                                         '— дальше шагами W (тап) без Shift до самой точки метки.')
+                                return True
+                        else:
+                            finish_streak = 0
+                        prev_dist = dist_f
+                    else:
+                        finish_streak = 0
+                        prev_dist = None
                 if marker_hidden_stop:
                     if d is None:
                         missing_streak += 1
                         if missing_streak < confirm_missing:
                             return False
                         self.log(f'Метка 2 исчезла с компаса ({confirm_missing} кадра подряд) — '
-                                 'останавливаюсь.')
+                                 'точка достигнута, новый цикл.')
                         return True
                     missing_streak = 0
                     return False
@@ -1585,18 +1998,27 @@ class BossFarmBot:
                     return True
                 return False
 
-            # При остановке по исчезновению метки проверяем кадр сразу с первого
-            # шага; 2-секундная задержка нужна только старому режиму по расстоянию.
-            close = self._wp_walk(2, context, 60.0, _stop_marker2,
-                                  min_walk=0.0 if marker_hidden_stop else 2.0,
-                                  read_distance=not marker_hidden_stop)
-            if close:
-                return True
-            if marker_hidden_stop:
-                self.log('Метка 2: исчезновение не дождались за 60 с — возврат не завершён.')
-            else:
-                self.log(f'Метка 2: расстояние < {close_m:g} м не достигнуто за 60 с — '
+            reached = self._wp_walk(2, context, sprint_walk_timeout, _stop_sprint,
+                                    min_walk=0.0 if marker_hidden_stop else 2.0,
+                                    read_distance=want_distance)
+            walk_failed = False
+            if reached and switch_to_walk:
+                self.log(f'{context}: дохожу шагами W (тап без Shift) до метки 2 '
+                         f'(точка — исчезновение метки с компаса, лимит {walk_timeout:g} с).')
+                reached = self._wp_tap_to_marker2(context, walk_timeout)
+                if reached:
+                    return True
+                walk_failed = True
+                self.log('Метка 2: шагами W (тап) до точки не дошли за отведённое время — '
                          'возврат не завершён.')
+            elif reached:
+                return True
+            if not walk_failed:
+                if marker_hidden_stop:
+                    self.log(f'Метка 2: исчезновение не дождались за {sprint_walk_timeout:g} с — возврат не завершён.')
+                else:
+                    self.log(f'Метка 2: расстояние < {close_m:g} м не достигнуто за {sprint_walk_timeout:g} с — '
+                             'возврат не завершён.')
             if not retry_forever:
                 return False
             self.log(f'{context}: возврат к метке 2 не завершён — пробую ещё раз через '
@@ -1661,10 +2083,38 @@ class BossFarmBot:
         self.inputs.release_all()
         if not ok:
             return False
+        return self._after_victory()
+
+    def _after_victory(self) -> bool:
+        """После победы в бою: хил и возврат к метке 2 (и к метке 3, если она есть)."""
+        cfg = self.cfg
+        wn = cfg.get('waypoint_nav') or {}
+        two_markers = int(wn.get('markers', 3)) <= 2
         self._reset_finish_state()
         # Лечимся только после окончания боя, когда босс уже пропал.
         self._maybe_heal('после окончания боя (босс пропал)')
         self.controls.wait(float(cfg.get('post_kill_wait_seconds', 0.0)), self.inputs)
+
+        # После победы камера часто смотрит вниз на босса. Профиль может
+        # попросить сначала поднять мышь/камеру вверх (pitch, в градусах;
+        # 3600 counts ≈ 180°, вверх — отрицательный dy) и уже с поднятой
+        # камерой искать метку 2 на компасе (следующий шаг ниже).
+        pitch_cfg = cfg.get('after_victory_pitch') or {}
+        if bool(pitch_cfg.get('enabled', False)):
+            if 'mouse_dy' in pitch_cfg:
+                pitch_dy = int(pitch_cfg['mouse_dy'])
+            else:
+                pitch_dy = -int(round(float(pitch_cfg.get('degrees', 40.0)) * 3600.0 / 180.0))
+            if pitch_dy:
+                pitch_fn = getattr(self.inputs, 'mouse_pitch', None)
+                if pitch_fn is not None:
+                    self.log(f'После победы: поднимаю мышь вверх dy={pitch_dy} '
+                             f'(камера вверх ~{abs(pitch_dy) * 180.0 / 3600.0:.0f}°) — '
+                             'ищу метку 2 на компасе.')
+                    pitch_fn(pitch_dy,
+                             int(cfg.get('turn_mouse_micro_step', 36)),
+                             float(cfg.get('turn_mouse_step_delay_seconds', 0.002)))
+                    self.controls.wait(float(pitch_cfg.get('settle_seconds', 0.2)), self.inputs)
 
         # 2) после победы — к метке ②. В двухметочном режиме ждём пропадания
         # самой метки ② с компаса; цифры над ней не читаем.
@@ -1678,9 +2128,26 @@ class BossFarmBot:
             self.log('Метка 2: цикл по 2 меткам завершён — начинаю новый цикл (разворот на 1).')
             return True
 
-        # 3) метка ③ → когда расстояние до неё < 15 м — цикл сначала (разворот на ①)
+        # 3) метка ③: сразу после исчезновения ② ищем ③ и бежим к ней заданное
+        # число секунд (waypoint_nav.marker3_run_seconds, настраивается в
+        # конфиге), затем новый цикл. Без этого ключа — прежнее поведение:
+        # бежим до расстояния < close_distance_3_m.
         if self._wp_align_retry(3, 'После метки 2 (метка 3)') is None:
             raise RuntimeError('Метка 3 не найдена на компасе — цикл остановлен.')
+        run3_s = wn.get('marker3_run_seconds')
+        if run3_s is not None:
+            run3_s = float(run3_s)
+            self.log(f'Метка 3: бегу к ней {run3_s:g} с '
+                     f'(waypoint_nav.marker3_run_seconds) — потом новый цикл.')
+            self._wp_walk(3, f'К метке 3 ({run3_s:g} с)', run3_s,
+                          lambda fr: False, min_walk=0.0,
+                          read_distance=False, sprint=True)
+            # В начале нового цикла ① снова может сидеть под ② на компасе —
+            # разрешаем наведение на ① по прокси-метке ② (как в 2-меточном
+            # режиме), иначе поиск ① там надолго зависает.
+            self._wp1_use_marker2_proxy = True
+            self.log('Метка 3: заданное время истекло — начинаю новый цикл (разворот на 1).')
+            return True
         close3_m = float(wn.get('close_distance_3_m', 15.0))
         near3 = self._wp_walk(3, 'К метке 3 (до < 15 м)',
                               float(cfg.get('return_walk_timeout_seconds', 45.0)),
@@ -1688,6 +2155,7 @@ class BossFarmBot:
                                           or self._wp_reached_water(fr)))
         if not near3:
             self.log('Метка 3: расстояние < 15 м не достигнуто за отведённое время — цикл продолжен.')
+        self._wp1_use_marker2_proxy = True
         return True
 
     def _compass_nudge(self, letter: str, context: str) -> None:
@@ -2139,6 +2607,28 @@ class BossFarmBot:
         if self.finish.enabled and not self._finish_seen:
             self._poll_finish()
 
+    def _stamina_gray_width(self, frame, roi, max_sat=60, min_val=130) -> int:
+        """Ширина серого заполнения полоски стамины под HP, максимум по строкам band.
+
+        Серая (белесая, низкая насыщенность) полоска под полосой HP: пока
+        серого хоть немного — стамина есть и можно атаковать без остановки.
+        0 = пусто: чёрная полоска или чёрно-красная мигающая (красный отрезок
+        отсекается по насыщенности и серым не считается). Сбой чтения = 0,
+        бой при этом не блокируется (см. fail-open логику в _fight).
+        """
+        try:
+            x0, y0, x1, y1 = (int(v) for v in roi)
+            h, w = frame.shape[:2]
+            x0, y0 = max(0, x0), max(0, y0)
+            x1, y1 = min(w, x1), min(h, y1)
+            if x1 <= x0 or y1 <= y0:
+                return 0
+            hsv = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+            gray = (hsv[:, :, 1] < int(max_sat)) & (hsv[:, :, 2] > int(min_val))
+            return int(gray.sum(axis=1).max()) if gray.size else 0
+        except Exception:
+            return 0
+
     # -- fight --------------------------------------------------------------
     def _fight(self) -> bool:
         cfg = self.cfg
@@ -2150,9 +2640,16 @@ class BossFarmBot:
         poll = float(cfg.get('loop_pause_seconds', 0.004))
 
         # Main attack: hold LMB for the whole fight (as in the recordings).
+        # Варвар — так и есть; воин/маг/луник: свои комбо позже, пока также.
         self.inputs.button_down('left')
         start = self.controls.active_time()
-        self.log('Бой: ЛКМ зажата. Слежу за подсказкой «Эхо высокого утёса» и победой.')
+        _class_slug = getattr(self, 'fight_class', 'barbarian')
+        _class_title = FIGHT_CLASSES.get(_class_slug, 'Варвар')
+        if _class_slug == 'barbarian':
+            self.log('Бой (Варвар): ЛКМ зажата. Слежу за подсказкой «Эхо высокого утёса» и победой.')
+        else:
+            self.log(f'Бой ({_class_title}): комбо этого класса позже — пока атака как у Варвара: '
+                     'ЛКМ зажата. Слежу за подсказкой «Эхо высокого утёса» и победой.')
 
         death_need = max(1, int(death_cfg.get('confirm_hits', 2)))
         death_hits = 0
@@ -2181,6 +2678,32 @@ class BossFarmBot:
         bar_absent_grace = (max(0.0, float(ds_cfg.get('boss_absent_grace_seconds', 2.0)))
                             if death_screen_enabled else 0.0)
         bar_absent_grace_logged = False
+        # Стамина (нижняя серая полоска под HP, fight_stamina в профиле):
+        # серого хоть немного -> ЛКМ держится без остановки; полоска пуста
+        # (чёрная / чёрно-красная мигающая) -> ЛКМ отпущена, ждём минимум
+        # wait_seconds регенерации и появления серого, потом снова атака.
+        stamina_cfg = cfg.get('fight_stamina') or {}
+        stamina_on = bool(stamina_cfg.get('enabled', False))
+        stamina_roi = tuple(int(v) for v in stamina_cfg.get('roi', [415, 980, 899, 988]))
+        stamina_wait_s = float(stamina_cfg.get('wait_seconds', 1.2))
+        stamina_min_px = max(1, int(stamina_cfg.get('min_gray_px', 6)))
+        stamina_max_sat = int(stamina_cfg.get('gray_max_saturation', 60))
+        stamina_min_val = int(stamina_cfg.get('gray_min_value', 130))
+        stamina_seen_gray = False
+        stamina_waiting = False
+        stamina_wait_until = 0.0
+        # Воин: подсказка «[Tab] Волна крови» — при появлении жмём Tab 1 раз,
+        # ЛКМ при этом НЕ отпускаем; бой дальше как у варвара. Срабатывает
+        # только у воина и только если в профиле включён tab_prompt.
+        tab_cfg = cfg.get('tab_prompt') or {}
+        tab_on = (getattr(self, 'tab_prompt', None) is not None
+                  and getattr(self, 'fight_class', 'barbarian') == 'warrior')
+        tab_hold = float(tab_cfg.get('press_hold_seconds', 0.08))
+        tab_confirm = max(1, int(tab_cfg.get('confirm_frames', 1)))
+        tab_check_interval = float(tab_cfg.get('check_interval_seconds', 0.1))
+        tab_seen = False
+        tab_streak = 0
+        tab_next_check = 0.0
 
         try:
             while True:
@@ -2213,11 +2736,20 @@ class BossFarmBot:
                             echo_hold_triggered = False
                             death_screen_hits = 0
                             death_hits = 0
-                            if not self._respawn_after_death():
+                            respawn_res = self._respawn_after_death()
+                            if respawn_res is False:
                                 return False
-                            # После возрождения босс уже стоит с полосой:
-                            # ждём engage_delay_seconds, жмём СКМ и снова атакуем.
-                            self._engage_middle_target()
+                            if respawn_res in ('marker1', 'marker2'):
+                                # Полосы босса после возрождения нет — бот сам
+                                # дойдёт до босса от найденной метки компаса
+                                # (при engage_middle_click в конце уже нажмёт
+                                # СКМ и зажмёт ЛКМ).
+                                if not self._goto_boss_from_marker(respawn_res):
+                                    return False
+                            else:
+                                # После возрождения босс уже стоит с полосой:
+                                # ждём engage_delay_seconds, жмём СКМ и снова атакуем.
+                                self._engage_middle_target()
                             self.inputs.button_down('left')
                             start = self.controls.active_time()
                             bar_absent_since = None
@@ -2226,6 +2758,8 @@ class BossFarmBot:
                             echo_on = 0
                             echo_hold_triggered = False
                             last_press = -1e9
+                            stamina_seen_gray = False
+                            stamina_waiting = False
                             self.log('Бой после возрождения: ЛКМ снова зажата.')
                             continue
                     else:
@@ -2289,6 +2823,48 @@ class BossFarmBot:
                 else:
                     death_hits = 0
                 now = self.controls.active_time()
+
+                # 2b) Stamina runout: while any gray remains under HP we keep
+                # attacking without stopping; once the gray strip is gone
+                # (black or flashing black-red), release LMB and wait for
+                # regeneration (at least stamina_wait_s, then gray reappears).
+                if stamina_on:
+                    gray_w = self._stamina_gray_width(
+                        frame, stamina_roi, stamina_max_sat, stamina_min_val)
+                    if stamina_waiting:
+                        if now >= stamina_wait_until and gray_w >= stamina_min_px:
+                            self.inputs.button_down('left')
+                            stamina_waiting = False
+                            stamina_seen_gray = True
+                            self.log(f'Стамина вернулась (серого ~{gray_w} px) — атаку возобновил.')
+                    elif gray_w >= stamina_min_px:
+                        stamina_seen_gray = True
+                    elif stamina_seen_gray:
+                        self.inputs.button_up('left')
+                        stamina_waiting = True
+                        stamina_seen_gray = False
+                        stamina_wait_until = now + stamina_wait_s
+                        self.log(f'Стамина пуста (серого {gray_w} px) — ЛКМ отпущена, '
+                                 f'жду {stamina_wait_s:.1f} с регенерации.')
+
+                # 2c) Warrior Tab prompt («Волна крови»): on appearance press
+                # Tab ONCE and keep holding LMB — attack continues unchanged.
+                if tab_on and now >= tab_next_check:
+                    tab_next_check = now + tab_check_interval
+                    tab_det = self.tab_prompt.detect(frame)
+                    tab_streak = tab_streak + 1 if tab_det.visible else 0
+                    if tab_streak >= tab_confirm and not tab_seen and not stamina_waiting:
+                        tab_seen = True
+                        self.log('Воин: подсказка «Tab Волна крови» — жму Tab 1 раз, '
+                                 'ЛКМ не отпускаю, продолжаю атаку.')
+                        self.inputs.key_down('tab')
+                        try:
+                            self.controls.wait(tab_hold, self.inputs)
+                        finally:
+                            self.inputs.key_up('tab')
+                        now = self.controls.active_time()
+                    elif tab_streak == 0:
+                        tab_seen = False
 
                 # 3) Boss bar as a supporting safety signal
                 if bar_enabled:
@@ -2556,9 +3132,239 @@ class BossFarmBot:
                 return False
 
     # -- one full cycle -----------------------------------------------------
+    def _death_screen_visible(self) -> bool:
+        """Экран смерти виден прямо сейчас (confirm_hits кадров подряд)?"""
+        ds = getattr(self, 'death_screen', None)
+        if ds is None:
+            return False
+        need = max(1, int((getattr(self, 'death_screen_cfg', {}) or {}).get('confirm_hits', 2)))
+        hits = 0
+        for _ in range(need + 2):
+            self.controls.checkpoint(self.inputs)
+            frame = normalize_frame(self.screen.grab())
+            hits = hits + 1 if ds.detect(frame).visible else 0
+            if hits >= need:
+                return True
+            self.controls.wait(0.05, self.inputs)
+        return False
+
+    def _boss_bar_visible_now(self) -> bool:
+        """Полоска босса видна прямо сейчас (confirm_frames кадров подряд)?"""
+        need = max(1, int((self.cfg.get('boss_bar') or {}).get('confirm_frames', 3)))
+        hits = 0
+        for _ in range(need + 6):
+            self.controls.checkpoint(self.inputs)
+            frame = normalize_frame(self.screen.grab())
+            det = self.bossbar.analyze(frame)
+            hits = hits + 1 if det.present else 0
+            if hits >= need:
+                return True
+            self.controls.wait(0.05, self.inputs)
+        return False
+
+    def _search_bar_or_marker(self):
+        """Поиск поворотом камеры после ошибки.
+
+        Приоритет: полоска босса → метка 1 → метка 2 (только после полного
+        оборота без метки 1). Метки засчитываются после 2 кадров подряд.
+        Возвращает 'boss' | 'marker1' | 'marker2' | 'death' | False.
+        """
+        wn = self.cfg.get('waypoint_nav') or {}
+        rc = self.cfg.get('error_recovery') or {}
+        ds_cfg = getattr(self, 'death_screen_cfg', None) or {}
+        timeout = float(rc.get('search_timeout_seconds',
+                               ds_cfg.get('respawn_timeout_seconds', 60.0)))
+        bar_need = max(1, int((self.cfg.get('boss_bar') or {}).get('confirm_frames', 3)))
+        search_dx = int(wn.get('search_mouse_dx', 240))
+        settle = float(wn.get('search_settle_seconds', 0.35))
+        micro = int(self.cfg.get('turn_mouse_micro_step', 36))
+        step_delay = float(self.cfg.get('turn_mouse_step_delay_seconds', 0.002))
+        steps_per_circle = max(1, int(-(-7200 // max(1, abs(search_dx)))))
+        has_wp = getattr(self, 'waypoints', None) is not None
+        start = self.controls.active_time()
+        hud_hits = 0
+        m1_hits = 0
+        m2_hits = 0
+        seen_marker2 = False
+        step_in_circle = 0
+        while True:
+            self.controls.checkpoint(self.inputs)
+            if self.controls.active_time() - start >= timeout:
+                self.log(f'Восстановление: поиск за {timeout:g} с не дал ни полоски '
+                         'босса, ни меток компаса.')
+                return False
+            frame = normalize_frame(self.screen.grab())
+            ds = (self.death_screen.detect(frame)
+                  if getattr(self, 'death_screen', None) is not None else None)
+            if ds is not None and ds.visible:
+                return 'death'
+            det = self.bossbar.analyze(frame)
+            hud_hits = hud_hits + 1 if det.present else 0
+            if hud_hits >= bar_need:
+                self.log(f'Восстановление: полоска босса найдена при поиске '
+                         f'({hud_hits}/{bar_need} подтверждений).')
+                return 'boss'
+            if has_wp:
+                marks = self.waypoints.detect(frame, read_distance=False)
+                if 1 in marks:
+                    m1_hits += 1
+                    if m1_hits >= 2:
+                        self.log('Восстановление: метка 1 на компасе '
+                                 '(подтверждена в 2 кадрах подряд).')
+                        return 'marker1'
+                else:
+                    m1_hits = 0
+                if 2 in marks:
+                    m2_hits += 1
+                    if m2_hits >= 2:
+                        seen_marker2 = True
+                else:
+                    m2_hits = 0
+            self.inputs.mouse_turn(search_dx, micro, step_delay)
+            self.controls.wait(settle, self.inputs)
+            step_in_circle += 1
+            if step_in_circle >= steps_per_circle:
+                step_in_circle = 0
+                if seen_marker2:
+                    self.log('Восстановление: за полный оборот метки 1 не было, '
+                             'но есть метка 2.')
+                    return 'marker2'
+                if not has_wp:
+                    self.log('Восстановление: WaypointReader недоступен, а полоски '
+                             'босса за полный оборот не появилось.')
+                    return False
+                self.log('Восстановление: полный оборот — меток 1/2 не видно, '
+                         'продолжаю поиск.')
+
+    def _recover_to_boss(self, reason: str) -> bool:
+        """Вернуть полоску босса после ошибки — по текущей обстановке:
+
+        1) виден экран смерти → возродиться (F), дальше по обстановке;
+        2) полоска босса есть → подходим и атакуем;
+        3) полоски нет → поиск поворотом (полоска / метка 1 / метка 2);
+           по метке 1 бежим к боссу, а если полоска босса так и не
+           появилась — _goto_boss_from_marker сам откатывается на
+           выход через метку 2.
+
+        True — полоска босса подтверждена, можно вызывать _fight().
+        Не более error_recovery.attempts попыток, затем False (+фото).
+        """
+        rc = self.cfg.get('error_recovery') or {}
+        attempts = max(1, int(rc.get('attempts', 3)))
+        wn = self.cfg.get('waypoint_nav') or {}
+        bar_timeout = float(wn.get('boss_wait_after_return_seconds', 10.0))
+        for attempt in range(1, attempts + 1):
+            self.log(f'Восстановление ({reason}, попытка {attempt}/{attempts}): '
+                     'смотрю, что сейчас происходит.')
+            self.inputs.release_all()
+            try:
+                if self._death_screen_visible():
+                    self.log('Восстановление: виден экран смерти — возрождаюсь.')
+                    res = self._respawn_after_death()
+                    if res is False:
+                        continue
+                    if res == 'boss':
+                        self._engage_middle_target()
+                        return True
+                    if self._goto_boss_from_marker(res):
+                        return True
+                    continue
+                if self._boss_bar_visible_now():
+                    self.log('Восстановление: полоска босса есть — иду в атаку.')
+                    if self._wp_walk_to_boss(1, timeout=bar_timeout):
+                        return True
+                    self.log('Восстановление: полоска видна, но подход не завершился — '
+                             'ищу метки компаса.')
+                found = self._search_bar_or_marker()
+                if found == 'death':
+                    self.log('Восстановление: персонаж умер при поиске — '
+                             'следующая попытка начнётся с возрождения.')
+                    continue
+                if found == 'boss':
+                    self.log('Восстановление: полоска босса появилась при поиске — '
+                             'иду в атаку.')
+                    if self._wp_walk_to_boss(1, timeout=bar_timeout):
+                        return True
+                    continue
+                if found in ('marker1', 'marker2'):
+                    label = '1' if found == 'marker1' else '2'
+                    self.log(f'Восстановление: полоски босса нет, найдена метка {label} — '
+                             'бегу к боссу по ней (если полоска босса не появится, '
+                             'пробую выбежать на метку 2).')
+                    if self._goto_boss_from_marker(found):
+                        return True
+                    continue
+            except (StopRequested, FailSafeStop, FocusLost):
+                raise
+            except CharDeath as exc:
+                self.log(f'Восстановление: смерть ({exc}) — следующая попытка '
+                         'начнётся с возрождения.')
+                continue
+        self.log('Восстановление: полоску босса вернуть не удалось.')
+        self._save_nav_photo(normalize_frame(self.screen.grab()), 'recovery_failed')
+        return False
+
+    def _recover_cycle(self, reason: str) -> bool:
+        """Восстановить прерванный цикл: вернуть полоску босса
+        (_recover_to_boss), отбиться и выйти к метке 2 обычным путём.
+        Не более error_recovery.attempts раундов."""
+        rc = self.cfg.get('error_recovery') or {}
+        rounds = max(1, int(rc.get('attempts', 3)))
+        for attempt in range(1, rounds + 1):
+            self.log(f'Восстановление цикла ({reason}, раунд {attempt}/{rounds})...')
+            self.inputs.release_all()
+            try:
+                if not self._recover_to_boss(reason):
+                    return False
+                ok = self._fight()
+                self.inputs.release_all()
+                if not ok:
+                    self.log('Восстановление: бой после восстановления не завершён — '
+                             'пробую ещё раз.')
+                    reason = 'бой после восстановления не завершён'
+                    continue
+                return self._after_victory()
+            except (StopRequested, FailSafeStop, FocusLost):
+                raise
+            except CharDeath as exc:
+                self.log(f'Восстановление: смерть ({exc}) — возрождаюсь и пробую снова.')
+                reason = 'смерть во время восстановления/боя'
+                continue
+            except Exception as exc:
+                self.log(f'Восстановление: ошибка ({exc!r}) — пробую снова.')
+                traceback.print_exc()
+                reason = f'ошибка при восстановлении: {exc}'
+                continue
+        self.log(f'Восстановление: цикл не восстановлен за {rounds} раунд(ов).')
+        return False
+
+    def _recover_cycle_after_death(self) -> bool:
+        """Совместимость: смерть во время ходьбы/наведения (CharDeath)."""
+        return self._recover_cycle('смерть во время ходьбы/наведения')
+
     def _cycle(self, n: int):
         if getattr(self, 'waypoints', None) is not None:
-            return self._cycle_waypoints(n)
+            # Метки компаса: любая ошибка цикла/навигации или прерванный бой
+            # НЕ останавливают бота — сначала восстановление по обстановке
+            # (полоска босса → метка 1 → метка 2), см. _recover_to_boss.
+            try:
+                done = self._cycle_waypoints(n)
+            except (StopRequested, FailSafeStop, FocusLost):
+                raise
+            except CharDeath as exc:
+                self.log(f'Цикл {n}: персонаж погиб ({exc}) — вместо остановки '
+                         'восстановление по обстановке.')
+                return self._recover_cycle('смерть')
+            except Exception as exc:
+                self.log(f'Цикл {n}: ошибка ({exc!r}) — вместо остановки '
+                         'восстановление по обстановке.')
+                traceback.print_exc()
+                return self._recover_cycle(f'ошибка: {exc}')
+            if done:
+                return True
+            self.log(f'Цикл {n}: прерван (бой не завершён) — вместо остановки '
+                     'восстановление по обстановке.')
+            return self._recover_cycle('бой прерван')
         cfg = self.cfg
         self.log(f'===== Цикл {n} =====')
         if bool(cfg.get('walk_approach_until_boss_bar', False)):
@@ -2769,6 +3575,56 @@ def load_config(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding='utf-8'))
 
 
+def _prompt_launch_choice(input_fn=input):
+    """Интерактивный запуск: сначала класс/стиль боя, потом профиль босса.
+
+    Возвращает (fight_class, profile) либо None при выходе/EOF.
+    Неверный пункт -> ValueError (main печатает «Нет такого пункта.»).
+    """
+    print('Выбери класс (стиль атаки в бою):')
+    print('  1. Варвар (атака как сейчас: СКМ + ЛКМ зажата)')
+    print('  2. Воин (комбо позже — пока как Варвар)')
+    print('  3. Маг (комбо позже — пока как Варвар)')
+    print('  4. Луник (комбо позже — пока как Варвар)')
+    print('  0. Выход')
+    try:
+        choice = input_fn('> ').strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
+    if choice in ('', '0'):
+        return None
+    class_map = {'1': 'barbarian', '2': 'warrior', '3': 'mage', '4': 'lunatic'}
+    fight_class = class_map.get(choice)
+    if fight_class is None:
+        raise ValueError(f'нет пункта класса: {choice!r}')
+    print('Выбери босса:')
+    print('  1. Подводный клык')
+    print('  2. Блуждающий')
+    print('  3. Мул Ловец Змей')
+    print('  0. Выход')
+    try:
+        choice = input_fn('> ').strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
+    if choice in ('', '0'):
+        return None
+    prof = {'1': 'podvodny_klyk', '2': 'bluzhdayushchiy', '3': 'mul_lovets_zmey'}.get(choice)
+    if prof is None:
+        raise ValueError(f'нет пункта босса: {choice!r}')
+    title = {'podvodny_klyk': 'Подводный клык', 'mul_lovets_zmey': 'Мул Ловец Змей'}.get(prof, 'Блуждающий')
+    print(f'Профиль: {title}')
+    print(f'Класс: {FIGHT_CLASSES[fight_class]}')
+    print('  [Enter] — старт')
+    print('  [F8]    — старт в игре')
+    print('  [F10]   — пауза/продолжить')
+    print('  [F12]   — стоп')
+    try:
+        input_fn('Enter — старт...')
+    except (EOFError, KeyboardInterrupt):
+        return None
+    return fight_class, prof
+
+
 def main(argv=None) -> int:
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -2776,32 +3632,16 @@ def main(argv=None) -> int:
     except Exception:
         pass
     if argv is None and len(sys.argv) == 1:
-        print('=== BossLoop bot ===')
-        print('Выбери босса:')
-        print('  1. Подводный клык')
-        print('  2. Блуждающий')
-        print('  0. Выход')
+        # Сначала выбор класса/стиля боя, потом профиль босса (см. helper).
         try:
-            choice = input('> ').strip()
-        except (EOFError, KeyboardInterrupt):
-            return 0
-        if choice in ('', '0'):
-            return 0
-        prof = {'1': 'podvodny_klyk', '2': 'bluzhdayushchiy'}.get(choice)
-        if prof is None:
+            chosen = _prompt_launch_choice()
+        except ValueError:
             print('Нет такого пункта.')
             return 1
-        title = 'Подводный клык' if prof == 'podvodny_klyk' else 'Блуждающий'
-        print(f'Профиль: {title}')
-        print('  [Enter] — старт')
-        print('  [F8]    — старт в игре')
-        print('  [F10]   — пауза/продолжить')
-        print('  [F12]   — стоп')
-        try:
-            input('Enter — старт...')
-        except (EOFError, KeyboardInterrupt):
+        if chosen is None:
             return 0
-        argv = ['--profile', prof]
+        fight_class, prof = chosen
+        argv = ['--profile', prof, '--class', fight_class]
     ap = argparse.ArgumentParser(description='CV-бот фарма боссов (ArcheAge Chronicles)')
     ap.add_argument('--cycles', type=int, default=0, help='остановиться после N циклов (0 = бесконечно)')
     ap.add_argument('--config', default=None,
@@ -2809,6 +3649,10 @@ def main(argv=None) -> int:
     ap.add_argument('--profile', default=None,
                     help='имя профиля босса: каталог profiles/<имя>/ '
                          '(config.json, assets, routes, model, logs)')
+    ap.add_argument('--class', dest='fight_class', default='barbarian',
+                    choices=sorted(FIGHT_CLASSES),
+                    help='класс/стиль атаки в бою: варвар (по умолчанию), воин, маг, луник; '
+                         'комбо воина/мага/луника позже — пока все атакуют как варвар')
     args = ap.parse_args(argv)
 
     profile_root = None
@@ -2828,12 +3672,13 @@ def main(argv=None) -> int:
         cfg = load_config(config_path)
         if profile_root is not None:
             log(f'Профиль босса: {args.profile} ({profile_root})')
+        log(f"Класс/стиль боя: {FIGHT_CLASSES.get(args.fight_class, 'Варвар')} ({args.fight_class})")
         if not is_user_admin():
             log('ВНИМАНИЕ: бот запущен БЕЗ прав администратора. Если игра запущена '
                 'от имени администратора, Windows (UIPI) заблокирует нажатия и '
                 'персонаж не сдвинется. Запускайте run.bat / run_one_cycle.bat — '
                 'они сами запросят права администратора (UAC).')
-        bot = BossFarmBot(cfg, log, profile_root=profile_root)
+        bot = BossFarmBot(cfg, log, profile_root=profile_root, fight_class=args.fight_class)
         rc = bot.run(max_cycles=args.cycles)
     finally:
         log.close()

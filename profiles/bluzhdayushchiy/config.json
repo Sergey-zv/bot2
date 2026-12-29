@@ -13,7 +13,7 @@
   "run_key": "shift",
   "auto_run": true,
   "fight_start_delay_seconds": 0.12,
-  "post_kill_wait_seconds": 0.5,
+  "post_kill_wait_seconds": 0.1,
   "respawn_wait_seconds": 3.0,
   "fight_timeout_seconds": 100.0,
   "boss_appear_timeout_seconds": 30.0,
@@ -162,9 +162,11 @@
     "respawn_key": "f",
     "respawn_key_hold_seconds": 0.08,
     "respawn_key_repeat_seconds": 1.0,
-    "respawn_timeout_seconds": 20.0,
+    "respawn_timeout_seconds": 60.0,
+    "respawn_bar_grace_seconds": 6.0,
     "boss_absent_grace_seconds": 2.0
   },
+  "approach_after_bar_seconds": 0.1,
   "boss_bar": {
     "enabled": true,
     "left": 560,
@@ -184,14 +186,22 @@
     ],
     "name_threshold": 0.55,
     "bar_min_width_px": 32,
+    "bar_strong_width_px": 350,
+    "bar_strong_max_height_px": 40,
+    "bar_strong_min_aspect": 12.0,
+    "bar_strong_name_min": 0.3,
     "bar_min_height_px": 6,
     "bar_min_aspect": 2.5,
     "bar_min_fill_ratio": 0.5,
     "bar_min_area_px": 180,
     "fight_name_sufficient": true,
     "engage_middle_click": true,
-    "engage_delay_seconds": 1.5,
+    "engage_delay_seconds": 0.1,
     "engage_middle_hold_seconds": 0.08
+  },
+  "error_recovery": {
+    "attempts": 3,
+    "search_timeout_seconds": 60.0
   },
   "player_heal": {
     "enabled": true,
@@ -209,6 +219,8 @@
     "key": "1",
     "hold_seconds": 0.08,
     "verify_delay_seconds": 0.35,
+    "confirm_delay_seconds": 0.45,
+    "confirm_readings": 2,
     "max_attempts": 3
   },
   "waypoint_nav": {
@@ -219,7 +231,7 @@
     "steer_gain": 0.9,
     "search_mouse_dx": 240,
     "overlap_proxy_radius_px": 80.0,
-    "cycle_start_turn_mouse_dx": 3500,
+    "cycle_start_turn_mouse_dx": 3200,
     "settle_seconds": 0.12,
     "search_settle_seconds": 0.35,
     "stuck_seconds": 5.0,
@@ -234,11 +246,32 @@
     "boss_wait_after_return_seconds": 10.0,
     "return_to_marker2_retry_forever": true,
     "marker2_retry_pause_seconds": 1.0,
-    "marker2_hidden_confirm_frames": 3,
-    "markers": 2,
+    "marker2_hidden_confirm_frames": 2,
+    "marker2_finish_distances_m": [],
+    "marker2_finish_confirm_frames": 2,
+    "marker2_finish_walk_timeout_seconds": 20.0,
+    "marker2_tap_on_seconds": 0.25,
+    "marker2_tap_off_seconds": 0.15,
+    "markers": 3,
     "echo_war_once": false,
     "close_distance_m": 8.0,
     "stop_when_marker_hidden": true,
-    "close_distance_3_m": 95.0
-  }
+    "close_distance_3_m": 95.0,
+    "marker3_run_seconds": 1.7
+  },
+  "tab_prompt": {
+    "enabled": true,
+    "template_path": "assets/tab_wave_template.png",
+    "template_threshold": 0.85,
+    "roi": [
+      1100,
+      545,
+      1400,
+      605
+    ],
+    "confirm_frames": 1,
+    "press_hold_seconds": 0.08,
+    "check_interval_seconds": 0.1
+  },
+  "boss_stop_distance_m": 3.0
 }

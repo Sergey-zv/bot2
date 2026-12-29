@@ -170,6 +170,51 @@ class EchoPromptDetector:
 
 
 @dataclass
+class TabPromptDetection:
+    visible: bool = False
+    template_score: float = 0.0
+    xy: tuple | None = None
+
+
+class TabPromptDetector:
+    """Подсказка «[Tab] Волна крови» (скилл воина).
+
+    Шаблон вырезан из кропа владельца (image-5): чёрный кейкап Tab + светлые
+    буквы. Маска — только чёрный кейкап и яркий текст, фон (снег/скалы/пещера)
+    в матч не входит. На 4 кропах владельца с разными фонами score 0.96–1.00.
+    Позиция на полном экране измерена по кадру владельца (image-8): строка Tab
+    слева на x≈1125, y≈561 — ROI по умолчанию узкий вокруг неё. Порог 0.85:
+    строка другого скилла («Мощный удар ногой») набирает лишь ~0.70.
+    """
+
+    def __init__(self, cfg: dict, root: Path):
+        self.cfg = cfg
+        self.threshold = float(cfg.get('template_threshold', 0.85))
+        self.roi = tuple(int(v) for v in cfg.get('roi', [1100, 545, 1400, 605]))
+        path = Path(root) / cfg.get('template_path', 'assets/tab_wave_template.png')
+        self.template = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if self.template is None:
+            raise FileNotFoundError(f'Tab wave template not found: {path}')
+        ink = (((self.template > 190) | (self.template < 40)).astype(np.uint8) * 255)
+        self.mask = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+
+    def detect(self, frame: np.ndarray) -> TabPromptDetection:
+        x0, y0, x1, y1 = self.roi
+        h, w = frame.shape[:2]
+        x0, y0 = max(0, x0), max(0, y0)
+        x1, y1 = min(w, x1), min(h, y1)
+        if x1 - x0 < self.template.shape[1] or y1 - y0 < self.template.shape[0]:
+            return TabPromptDetection(False, 0.0, None)
+        gray = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+        res = cv2.matchTemplate(gray, self.template, cv2.TM_CCOEFF_NORMED, mask=self.mask)
+        res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+        _, mx, _, loc = cv2.minMaxLoc(res)
+        score = float(mx)
+        return TabPromptDetection(score >= self.threshold, score,
+                                  (loc[0] + x0, loc[1] + y0))
+
+
+@dataclass
 class DeathDetection:
     visible: bool
     template_score: float = 0.0
@@ -337,6 +382,7 @@ class BossPresence:
     name_box: tuple | None = None
     bar_box: tuple | None = None
     redness: int = 0
+    strong_bar: bool = False
 
 
 class BossBarDetector:
@@ -371,6 +417,20 @@ class BossBarDetector:
         self.bar_min_aspect = float(cfg.get('bar_min_aspect', 2.5))
         self.bar_min_fill = float(cfg.get('bar_min_fill_ratio', 0.50))
         self.bar_min_area = int(cfg.get('bar_min_area_px', 180))
+        # Широкая сплошная полоска (boss bar во всю ширину HUD) сама по себе
+        # однозначна: имя в этот момент может не читаться из-за фона за ним
+        # (ткань/деревья), и ждать score>=name_threshold нельзя — подход
+        # срывался на 9+ с мерцания имени при уже видимой полосе.
+        # НО одна ширина — не критерий: свечение крыши хижины при движении
+        # камеры сливалось в компонент >=350 px и давало ложный present 3/3
+        # (полоски на экране ещё не было). Поэтому strong-ярус в analyze()
+        # дополнительно требует тонкую полосу (h<=bar_strong_max_height),
+        # вытянутость (aspect>=bar_strong_min_aspect) и хоть какое-то
+        # сходство имени (name_score>=bar_strong_name_min).
+        self.bar_strong_width = max(2, int(cfg.get('bar_strong_width_px', 350)))
+        self.bar_strong_max_height = int(cfg.get('bar_strong_max_height_px', 40))
+        self.bar_strong_min_aspect = float(cfg.get('bar_strong_min_aspect', 12.0))
+        self.bar_strong_name_min = float(cfg.get('bar_strong_name_min', 0.30))
 
         if self.require_name:
             base = Path(root) if root is not None else Path(__file__).resolve().parent
@@ -449,9 +509,18 @@ class BossBarDetector:
         name_score, name_box = self._name_match(frame)
         name_ok = name_score >= self.name_threshold
         bar_ok = bar_box is not None
-        return BossPresence(present=name_ok and bar_ok, name_ok=name_ok, bar_ok=bar_ok,
+        bar_w = (bar_box[2] - bar_box[0]) if bar_box else 0
+        bar_h = (bar_box[3] - bar_box[1]) if bar_box else 0
+        # Настоящий boss bar на живых кадрах: h<=29, aspect>=18, name>=0.44.
+        # Ложный «сильный» компонент (крыша хижины): h=56, aspect<=6, name~0.17.
+        strong_bar = (bar_ok and bar_w >= self.bar_strong_width
+                      and bar_h <= self.bar_strong_max_height
+                      and bar_w / float(max(1, bar_h)) >= self.bar_strong_min_aspect
+                      and name_score >= self.bar_strong_name_min)
+        return BossPresence(present=bar_ok and (name_ok or strong_bar),
+                            name_ok=name_ok, bar_ok=bar_ok,
                             name_score=name_score, name_box=name_box, bar_box=bar_box,
-                            redness=redness)
+                            redness=redness, strong_bar=strong_bar)
 
     def present(self, frame: np.ndarray) -> bool:
         return self.analyze(frame).present
@@ -956,6 +1025,11 @@ class WaypointReader:
     def __init__(self, root):
         from pathlib import Path
         self.root = Path(root)
+        # Кэш последнего кадра: в циклах движения один и тот же кадр
+        # детектится 2-3 раза (stop_check + внутренний детект + подруливание).
+        # Без кэша каждый повторный detect — это повторное OCR/фолбэк-сканирование
+        # (~50-150 мс), из-за чего исчезновение метки замечается поздно.
+        self._detect_cache = {}
         self.marker_tpl = {}
         for p in sorted((self.root / 'assets').glob('wp_marker_*.png')):
             parts = p.stem.split('_')
@@ -970,6 +1044,18 @@ class WaypointReader:
             t = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
             if t is not None:
                 self.digit_tpl[p.stem.split('_')[-1]] = cv2.resize(t, (20, 20))
+        # --- Фолбэк для перекрытых/далёких меток: кольцо на дистанции сильно
+        # мельче шаблона (88 м -> ~24 px против ~34 px вблизи), а при
+        # наложении ① на ② контуры колец сливаются/разрываются, и контурный
+        # метод метку не находит (остаётся только цифра). Для маркеров,
+        # не найденных контурами, дополнительно сканируем полосу компаса
+        # прямым мультимасштабным матчем шаблонов (размеры кольца 22..40 px).
+        self._fallback_tpl = {}
+        for num, ts in self.marker_tpl.items():
+            by_size = {}
+            for sz in (22, 24, 26, 28, 30, 32, 34, 36, 40):
+                by_size[sz] = [cv2.resize(t, (sz, sz)) for t in ts]
+            self._fallback_tpl[num] = by_size
 
     def available(self) -> bool:
         return len(self.marker_tpl) == 3 and len(self.digit_tpl) >= 5
@@ -1020,6 +1106,10 @@ class WaypointReader:
 
         read_distance=False — только найти метки и их x; цифры расстояния не читать.
         """
+        cache_key = (id(frame), bool(read_distance))
+        hit = self._detect_cache.get(cache_key)
+        if hit is not None and hit[0] is frame:
+            return dict(hit[1])
         out = {}
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         x0, y0, x1, y1 = self.ROI
@@ -1068,4 +1158,57 @@ class WaypointReader:
                 wp = Waypoint(d, cx, scores[d], dist)
                 if d not in out or wp.score > out[d].score:
                     out[d] = wp
+        out = self._fallback(gray, out)
+        if len(self._detect_cache) > 4:
+            self._detect_cache.clear()
+        self._detect_cache[cache_key] = (frame, out)
+        return dict(out)
+
+    # Порог фолбэка: полностью видимая дальняя ① набирает 0.62-0.77,
+    # скрытая за ② метка ① — лишь ~0.42 (такой случай закрывает прокси-②
+    # в bot.py, а не детектор).
+    FALLBACK_THRESHOLD = 0.60
+    FALLBACK_BAND = (75, 130)   # абсолютные y полосы колец на компасе
+
+    def _fallback(self, gray, out):
+        """Мультимасштабный поиск маркеров, не найденных контурами.
+
+        Кандидаты в радиусе 14 px от уже найденных меток отбрасываются:
+        шаблоны разных цифр на одном месте дают взаимные отклики до ~0.67,
+        и без этого подавления на месте ② ложно находилась бы ③/①.
+        Дистанция фолбэк-меткам не читается (None): текст над соседней
+        меткой мог бы приписаться не той метке.
+        """
+        x0, _y0, x1, _y1 = self.ROI
+        by0, by1 = self.FALLBACK_BAND
+        band = gray[by0:by1, x0:x1]
+        if band.shape[0] < 24 or band.shape[1] < 24 or not self._fallback_tpl:
+            return out
+        occupied = [(wp.center_x, 103.0) for wp in out.values()]
+        cands = []
+        for num, by_size in self._fallback_tpl.items():
+            if num in out:
+                continue
+            for sz, ts in by_size.items():
+                for t in ts:
+                    res = cv2.matchTemplate(band, t, cv2.TM_CCOEFF_NORMED)
+                    _, mx, _, loc = cv2.minMaxLoc(res)
+                    if mx < self.FALLBACK_THRESHOLD:
+                        continue
+                    cx = x0 + loc[0] + sz / 2.0
+                    cy = by0 + loc[1] + sz / 2.0
+                    if not (90.0 <= cy <= 118.0):
+                        continue
+                    if any(abs(cx - bx) < 14.0 for bx, _by in occupied):
+                        continue
+                    cands.append((float(mx), num, cx, cy))
+        cands.sort(reverse=True)
+        for mx, num, cx, cy in cands:
+            if num in out:
+                continue
+            if any(abs(cx - ox) < 14.0 and abs(cy - oy) < 16.0
+                   for ox, oy in occupied):
+                continue
+            out[num] = Waypoint(num, cx, mx, None)
+            occupied.append((cx, cy))
         return out
