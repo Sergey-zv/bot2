@@ -52,7 +52,6 @@
     "max_box_width_px": 700.0,
     "wait_banner_gone_seconds": 8.0,
     "detect_wait_seconds": 6.0,
-    "confirm_min_width_px": 250.0,
     "confirm_px": 160.0,
     "confirm_min_confidence": 0.18,
     "steer_tolerance_px": 35.0,
@@ -174,19 +173,19 @@
     "top": 40,
     "bottom": 170,
     "min_red_row": 430,
-    "abort_after_absent_seconds": 15.0,
+    "abort_after_absent_seconds": 25.0,
     "require_name": true,
     "confirm_frames": 3,
     "name_template_path": "assets/boss_name_template.png",
     "name_roi": [
-      720,
-      45,
-      1200,
-      112
+      660,
+      40,
+      1330,
+      175
     ],
     "name_threshold": 0.55,
     "bar_min_width_px": 32,
-    "bar_strong_width_px": 350,
+    "bar_strong_width_px": 400,
     "bar_strong_max_height_px": 40,
     "bar_strong_min_aspect": 12.0,
     "bar_strong_name_min": 0.3,
@@ -197,7 +196,14 @@
     "fight_name_sufficient": true,
     "engage_middle_click": true,
     "engage_delay_seconds": 0.1,
-    "engage_middle_hold_seconds": 0.08
+    "engage_middle_hold_seconds": 0.08,
+    "confirm_min_hits": 2,
+    "confirm_grace_seconds": 0.5,
+    "slow_on_bar": true,
+    "slow_on_bar_min_elapsed_seconds": 0.5,
+    "approach_aimed_tolerance_px": 32.0,
+    "no_progress_seconds": 3.5,
+    "no_progress_max_unsticks": 3
   },
   "error_recovery": {
     "attempts": 3,
@@ -206,10 +212,10 @@
   "player_heal": {
     "enabled": true,
     "roi": [
-      400,
-      958,
-      920,
-      982
+      408,
+      960,
+      905,
+      980
     ],
     "bar_left_x": 415,
     "bar_full_width_px": 484,
@@ -221,7 +227,12 @@
     "verify_delay_seconds": 0.35,
     "confirm_delay_seconds": 0.45,
     "confirm_readings": 2,
-    "max_attempts": 3
+    "max_attempts": 3,
+    "mode": "robust",
+    "edge_rows": [
+      966,
+      975
+    ]
   },
   "waypoint_nav": {
     "enabled": true,
@@ -257,7 +268,19 @@
     "close_distance_m": 8.0,
     "stop_when_marker_hidden": true,
     "close_distance_3_m": 95.0,
-    "marker3_run_seconds": 1.7
+    "marker3_run_seconds": 1.7,
+    "marker2_min_walk_seconds": 0.6,
+    "blind_warn_seconds": 3.0,
+    "blind_rescan_seconds": 4.0,
+    "blind_rescan_max": 2,
+    "reentry_approach_seconds": 6.0,
+    "respawn_reentry_max": 0,
+    "exit_freeze_stop": true,
+    "exit_freeze_seconds": 0.15,
+    "exit_freeze_diff": 0.3,
+    "exit_freeze_min_run_seconds": 0.6,
+    "exit_freeze_backup_seconds": 1.0,
+    "approach_bar_seconds": 6.0
   },
   "tab_prompt": {
     "enabled": true,
@@ -273,5 +296,60 @@
     "press_hold_seconds": 0.08,
     "check_interval_seconds": 0.1
   },
-  "boss_stop_distance_m": 3.0
+  "boss_stop_distance_m": 3.0,
+  "logging": {
+    "level": "brief"
+  },
+  "debug": {
+    "photos": {
+      "enabled": true,
+      "min_interval_seconds": 3.0,
+      "max_files": 40,
+      "keep_hours": 48.0,
+      "cleanup_on_start": true
+    }
+  },
+  "no_kill_stop_minutes": 20.0,
+  "ladder": {
+    "enabled": true,
+    "threshold": 48.0,
+    "attempts": 3,
+    "climb_seconds": 14.0,
+    "use_recorded_route": true,
+    "sweep_legs": 9,
+    "sweep_mouse_dx": 400,
+    "sweep_micro_step": 36,
+    "sweep_step_delay_seconds": 0.002,
+    "sweep_settle_seconds": 0.25,
+    "interact_key": "f",
+    "interact_press_seconds": 0.09,
+    "approach_step_seconds": 0.25,
+    "climb_check_seconds": 0.5,
+    "stop_on_fail": true,
+    "photos_on_fail": 3,
+    "prompt_enabled": true,
+    "prompt_threshold": 0.4,
+    "prompt_roi": [
+      700,
+      480,
+      1400,
+      900
+    ],
+    "prompt_timeout_seconds": 4.0,
+    "interact_presses": 3,
+    "interact_step_seconds": 0.18,
+    "nfeatures": 500,
+    "sweep_strong_score": 200,
+    "climb_confirm_checks": 3,
+    "climb_min_seconds": 4.0,
+    "watch_enabled": true,
+    "watch_interval_seconds": 2.0,
+    "watch_confirm_seconds": 0.4,
+    "prompt_down_threshold": 0.6,
+    "prompt_templates_up": "assets/interact_prompt_up*.png",
+    "prompt_templates_down": "assets/interact_prompt_down*.png",
+    "verify_legs": 2,
+    "stuck_sweep_after": 2,
+    "stuck_sweep_every_seconds": 15.0
+  }
 }

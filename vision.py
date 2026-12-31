@@ -15,6 +15,7 @@ are resized by normalize_frame().
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -536,11 +537,24 @@ class HealthReading:
 
 
 class PlayerHealthDetector:
-    """Read the player's red HP bar at the bottom HUD (1920x1080).
+    """Чтение красной полосы HP игрока в нижнем HUD (1920x1080).
 
-    The bar is filled from the left; its full width is 484 px in the reference
-    frame.  Rows whose longest red run starts at the known left edge vote with
-    their fill width; the median is used so a few noisy rows do not matter.
+    Полоса заполняется слева, полная ширина 484 px (x = 415..899), рабочая
+    полоса строк — y = 966..974 (проверено по строкам на живом видео).
+
+    Раньше здесь было жёсткое условие «красный пробег начинается ровно на
+    левом краю полосы (±4 px)». В тёплых красно-оранжевых локациях (Блуждающий:
+    62 % полосы HUD проходит по «красному» порогу детектора) красное начинается
+    на 30–40 px ЛЕВЕЕ полосы, корректный пробег отбраковывался, и детектор
+    отдавал None либо обрезок в пару пикселей → ложные 0.2 % при полном HP.
+
+    Теперь три независимых оценки, режим задаётся `mode`:
+      * 'left_edge' — прежнее поведение (для отката);
+      * 'rows'      — медиана ширин по строкам без привязки к левому краю;
+      * 'fill_edge' — правый край яркой заливки (устойчив к разрывам в строках);
+      * 'robust'    — по умолчанию: если оценки 'rows' и 'fill_edge' близки,
+                      берём среднее, иначе большую (обе ошибаются вниз:
+                      первая — на разрывах заливки, вторая — на вспышках).
     """
 
     def __init__(self, cfg: dict):
@@ -550,8 +564,17 @@ class PlayerHealthDetector:
         self.full_width = max(1, int(cfg.get('bar_full_width_px', 484)))
         self.min_fill_width = max(1, int(cfg.get('min_fill_width_px', 1)))
         self.left_tolerance = max(0, int(cfg.get('left_tolerance_px', 4)))
+        self.mode = str(cfg.get('mode', 'robust')).lower()
+        rows = cfg.get('edge_rows') or [966, 975]
+        self.edge_rows = (int(rows[0]), int(rows[1]))
+        self.edge_min_frac = float(cfg.get('edge_min_column_fill', 0.6))
+        self.edge_v_min = int(cfg.get('edge_v_min', 95))
+        self.edge_s_min = int(cfg.get('edge_s_min', 60))
+        self.edge_max_gap = int(cfg.get('edge_max_gap_px', 8))
+        self.agree_tolerance = float(cfg.get('agree_tolerance_ratio', 0.10))
 
-    def read(self, frame: np.ndarray) -> HealthReading:
+    # --- оценка 1/2: по строкам ------------------------------------------
+    def _rows(self, frame: np.ndarray, anchor_left: bool) -> HealthReading:
         x0, y0, x1, y1 = self.roi
         h, w = frame.shape[:2]
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
@@ -567,11 +590,13 @@ class PlayerHealthDetector:
             xs = np.flatnonzero(red[row])
             if len(xs) == 0:
                 continue
-            runs = np.split(xs, np.where(np.diff(xs) > 1)[0] + 1)
-            for run in runs:
+            for run in np.split(xs, np.where(np.diff(xs) > 1)[0] + 1):
                 start = x0 + int(run[0])
                 end = x0 + int(run[-1]) + 1
-                if abs(start - self.bar_left) > self.left_tolerance:
+                if anchor_left:
+                    if abs(start - self.bar_left) > self.left_tolerance:
+                        continue
+                elif start > self.bar_left + self.left_tolerance:
                     continue
                 eff_start = max(start, self.bar_left)
                 width = min(end, self.bar_left + self.full_width) - eff_start
@@ -590,6 +615,51 @@ class PlayerHealthDetector:
         box = (min(b[0] for b in good), min(b[1] for b in good),
                max(b[2] for b in good), max(b[3] for b in good))
         return HealthReading(True, ratio, fill, len(widths), box)
+
+    # --- оценка 3: правый край яркой заливки ------------------------------
+    def _fill_edge(self, frame: np.ndarray) -> HealthReading:
+        h, w = frame.shape[:2]
+        y0, y1 = self.edge_rows
+        bx0, bx1 = self.bar_left, self.bar_left + self.full_width
+        y0, y1 = max(0, y0), min(h, y1)
+        bx0, bx1 = max(0, bx0), min(w, bx1)
+        if y1 - y0 < 4 or bx1 - bx0 < 32:
+            return HealthReading()
+        band = frame[y0:y1, bx0:bx1]
+        hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
+        hh, ss, vv = cv2.split(hsv)
+        bright = (((hh < 15) | (hh > 165)) & (ss >= self.edge_s_min) & (vv >= self.edge_v_min))
+        cols = np.flatnonzero(bright.mean(axis=0) >= self.edge_min_frac)
+        if cols.size == 0:
+            return HealthReading()
+        edge = int(cols[0])
+        for x in cols[1:]:
+            if int(x) - edge <= self.edge_max_gap:
+                edge = int(x)
+            else:
+                break
+        fill = edge + 1
+        if fill < self.min_fill_width:
+            return HealthReading()
+        ratio = min(1.0, max(0.0, fill / float(self.full_width)))
+        return HealthReading(True, ratio, fill, int(bright.shape[0]), (bx0, y0, bx0 + fill, y1))
+
+    def read(self, frame: np.ndarray) -> HealthReading:
+        if self.mode == 'left_edge':
+            return self._rows(frame, anchor_left=True)
+        rows = self._rows(frame, anchor_left=False)
+        if self.mode == 'rows':
+            return rows
+        edge = self._fill_edge(frame)
+        if self.mode == 'fill_edge':
+            return edge if edge.ok else rows
+        # 'robust'
+        if rows.ok and edge.ok:
+            lo, hi = sorted((float(rows.ratio), float(edge.ratio)))
+            ratio = (lo + hi) / 2.0 if (hi - lo) <= self.agree_tolerance else hi
+            return HealthReading(True, ratio, int(round(ratio * self.full_width)),
+                                 max(rows.rows, edge.rows), edge.box)
+        return rows if rows.ok else edge
 
 
 @dataclass
@@ -885,7 +955,7 @@ class BoundaryDetector:
         return float(best)
 
     def reached(self, frame_bgr: np.ndarray) -> tuple[bool, float]:
-        s = self.score(frame_bgr)
+        s = self.score(frame_bgr, stop_at=self.threshold)
         return s >= self.threshold, s
 
 
@@ -907,6 +977,8 @@ class StartPointDetector:
     middle of that gap.
     """
 
+    REF_GLOB = 'startpoint_ref_*.jpg'
+
     def __init__(self, root: Path, cfg: dict | None = None):
         cfg = cfg or {}
         self.root = Path(root)
@@ -916,7 +988,7 @@ class StartPointDetector:
         self._sift = cv2.SIFT_create(nfeatures=self.nfeatures, contrastThreshold=0.02)
         self._matcher = cv2.BFMatcher(cv2.NORM_L2)
         self._refs: list = []
-        for path in sorted((self.root / 'assets').glob('startpoint_ref_*.jpg')):
+        for path in sorted((self.root / 'assets').glob(self.REF_GLOB)):
             img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
             if img is None:
                 continue
@@ -932,7 +1004,13 @@ class StartPointDetector:
     def ref_count(self) -> int:
         return len(self._refs)
 
-    def score(self, frame_bgr: np.ndarray) -> float:
+    def score(self, frame_bgr: np.ndarray, stop_at: float | None = None) -> float:
+        """Число «хороших» SIFT-пар с лучшим эталоном банка.
+
+        stop_at — ранний выход: как только счёт достиг этого значения, остальные
+        эталоны не проверяем. Нужно для скорости: на кадре, где совпадение
+        заведомо есть, хватает одного-двух эталонов вместо всех (V29).
+        """
         if not self._refs:
             return 0.0
         gray = frame_bgr if frame_bgr.ndim == 2 else cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
@@ -950,11 +1028,122 @@ class StartPointDetector:
             good = sum(1 for pair in ms
                        if len(pair) == 2 and pair[0].distance < 0.75 * pair[1].distance)
             best = max(best, good)
+            if stop_at is not None and best >= stop_at:
+                break
         return float(best)
 
     def reached(self, frame_bgr: np.ndarray) -> tuple[bool, float]:
-        s = self.score(frame_bgr)
+        s = self.score(frame_bgr, stop_at=self.threshold)
         return s >= self.threshold, s
+
+
+class InteractPromptDetector:
+    """Подсказки взаимодействия: «[F] Подняться» и «[F] Спуститься».
+
+    Зачем именно два слова. Кейкап «F» одинаковый и внизу у лестницы, и НАВЕРХУ:
+    в записи владельца на t=121 с у верхнего края лестницы игра показывает
+    «F Спуститься». Первая версия детектора (V28) смотрела только на кейкап и
+    поэтому считала верх низом — бот жал F и отправлял персонажа обратно вниз,
+    а потом «поднимался» снова (живой тест 31.12, 11:47). Поэтому теперь
+    шаблоны — целые строки с КЕЙКАПОМ И СЛОВОМ, и класс их различает.
+
+    Замеры (1920x1080, ROI 700..1400 x 480..900, TM_CCOEFF_NORMED):
+        «Подняться» на кадрах с этой подсказкой        0.31–1.00
+        «Подняться» на кадрах без подсказки (45 кадров) 0.19–0.32
+        «Спуститься» на кадре верха                     1.00
+        «Спуститься» на кадрах с «Подняться»            0.32–0.48
+
+    Порог «Подняться» 0.40 (выше всех негативов 0.32), а «Спуститься»
+    дополнительно запрещает считать кадр подъёмом, если его счёт ≥ 0.60.
+    Блёклые кадры (0.31–0.33) порог не проходят — это безопасный пропуск:
+    бот просто проверит ещё раз через 0.2 с, подсказка видна ~2 с.
+    """
+
+    def __init__(self, root, cfg=None):
+        cfg = cfg or {}
+        self.cfg = cfg
+        self.threshold = float(cfg.get('prompt_threshold', 0.40))
+        self.down_threshold = float(cfg.get('prompt_down_threshold', 0.60))
+        self.roi = tuple(int(v) for v in cfg.get('prompt_roi', [700, 480, 1400, 900]))
+        assets = Path(root) / 'assets'
+        self.up = [img for img in (cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
+                                   for p in sorted(assets.glob('interact_prompt_up*.png')))
+                   if img is not None]
+        self.down = [img for img in (cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
+                                     for p in sorted(assets.glob('interact_prompt_down*.png')))
+                     if img is not None]
+        if not self.up or not self.down:
+            raise FileNotFoundError(
+                f'prompt templates not found in {assets}: up={len(self.up)}, down={len(self.down)}')
+
+    def _best(self, sub, templates) -> float:
+        best = -1.0
+        for tpl in templates:
+            if tpl.shape[0] > sub.shape[0] or tpl.shape[1] > sub.shape[1]:
+                continue
+            res = cv2.matchTemplate(sub, tpl, cv2.TM_CCOEFF_NORMED)
+            res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+            best = max(best, float(res.max()))
+        return best
+
+    def detect(self, frame) -> tuple[str | None, float]:
+        """('up' | 'down' | None, счёт).
+
+        'up'   — на экране «F Подняться» (мы внизу у лестницы, можно жать F);
+        'down' — на экране «F Спуститься» (мы НАВЕРХУ: F жать нельзя, и это
+                 готовое подтверждение, что подъём завершён).
+        """
+        h, w = frame.shape[:2]
+        x0, y0, x1, y1 = self.roi
+        x0, y0 = max(0, x0), max(0, y0)
+        x1, y1 = min(w, x1), min(h, y1)
+        if x1 <= x0 or y1 <= y0:
+            return None, 0.0
+        gray = (frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))[y0:y1, x0:x1]
+        s_up = self._best(gray, self.up)
+        s_down = self._best(gray, self.down)
+        if s_down >= self.down_threshold and s_down > s_up:
+            return 'down', s_down
+        if s_up >= self.threshold and s_down < self.down_threshold:
+            return 'up', s_up
+        return None, max(s_up, s_down)
+
+    def visible(self, frame) -> tuple[bool, float]:
+        """Совместимость: «видна ли подсказка ПОДНЯТЬСЯ» (а не «Спуститься»)."""
+        kind, score = self.detect(frame)
+        return kind == 'up', score
+
+
+class LadderPitDetector(StartPointDetector):
+    """«Мы упали с платформы и стоим внизу у лестницы».
+
+    Тот же SIFT-механизм, что у StartPointDetector, но банк эталонов — кадры
+    нижней площадки под лестницей (взяты из записи владельца, где он падает
+    и поднимается обратно: t = 7.5…37 с). Замер разделимости:
+
+        живые скрины владельца на месте падения (6)  458–477
+        скрины владельца, первый набор (7)            58–466
+        кадры внизу у лестницы (видео)                152–469
+        верх/арена (то же видео)                      13–35
+        старое видео (арена, коридор, бой, 34 кадра)   11–39
+
+    Банк: 8 кадров из записи + 13 скринов владельца, в том числе 6 кадров из
+    живого теста падения (яркое солнце) — именно на них первый банк не
+    срабатывал (21–53 при пороге 60), из-за чего бот не понял, что упал (V31).
+    Порог 48 сидит в разрыве: максимум по рабочей локации 39, по верху 35,
+    а внизу у лестницы — 58 и выше. Кадры «смотрю вверх по лестнице» (19–37)
+    порог не проходят, поэтому успех подъёма проверяется тремя подряд
+    (см. bot._climb_ladder).
+    """
+
+    REF_GLOB = 'ladder_ref_*.jpg'
+
+    def __init__(self, root: Path, cfg: dict | None = None):
+        cfg = cfg or {}
+        merged = {'threshold': 48.0, 'nfeatures': 500}
+        merged.update(cfg)
+        super().__init__(root, merged)
+
 
 class ExitEntranceDetector:
     """YOLOv8n-детектор «выход» (класс 0) / «вход» (класс 1) арены Подводного клыка.
@@ -1030,6 +1219,8 @@ class WaypointReader:
         # Без кэша каждый повторный detect — это повторное OCR/фолбэк-сканирование
         # (~50-150 мс), из-за чего исчезновение метки замечается поздно.
         self._detect_cache = {}
+        self._fb_last_t = 0.0
+        self._fb_cache = {}
         self.marker_tpl = {}
         for p in sorted((self.root / 'assets').glob('wp_marker_*.png')):
             parts = p.stem.split('_')
@@ -1108,6 +1299,11 @@ class WaypointReader:
         """
         cache_key = (id(frame), bool(read_distance))
         hit = self._detect_cache.get(cache_key)
+        if hit is None and not read_distance:
+            # Тот же кадр уже разобран с чтением расстояний — берём его:
+            # подход вызывает detect() и с цифрами, и без (подруливание),
+            # раньше это был двойной полный проход.
+            hit = self._detect_cache.get((id(frame), True))
         if hit is not None and hit[0] is frame:
             return dict(hit[1])
         out = {}
@@ -1158,7 +1354,18 @@ class WaypointReader:
                 wp = Waypoint(d, cx, scores[d], dist)
                 if d not in out or wp.score > out[d].score:
                     out[d] = wp
-        out = self._fallback(gray, out)
+        # Мультимасштабный фолбэк — 95% времени детекции (81 комбинация
+        # matchTemplate). Считаем его не чаще fallback_min_interval секунд:
+        # кольца компаса за 0.1 с не убегают, а стоимость падает в разы.
+        now = time.monotonic()
+        if now - self._fb_last_t >= self.FALLBACK_MIN_INTERVAL:
+            out = self._fallback(gray, out)
+            self._fb_last_t = now
+            self._fb_cache = dict(out)
+        else:
+            for num, wp in self._fb_cache.items():
+                if num not in out:
+                    out[num] = wp
         if len(self._detect_cache) > 4:
             self._detect_cache.clear()
         self._detect_cache[cache_key] = (frame, out)
@@ -1169,6 +1376,7 @@ class WaypointReader:
     # в bot.py, а не детектор).
     FALLBACK_THRESHOLD = 0.60
     FALLBACK_BAND = (75, 130)   # абсолютные y полосы колец на компасе
+    FALLBACK_MIN_INTERVAL = 0.10  # сек: не чаще 10 раз в секунду (см. detect)
 
     def _fallback(self, gray, out):
         """Мультимасштабный поиск маркеров, не найденных контурами.

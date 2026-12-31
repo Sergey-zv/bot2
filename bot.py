@@ -41,7 +41,9 @@ from vision import (BoundaryDetector, BossBarDetector, CompassReader, DeathDetec
                     DeathScreenDetector, EchoPromptDetector, FinishPromptDetector, GateDetector,
                     TabPromptDetector,
                     CompassReading, ExitEntranceDetector, PlayerHealthDetector,
-                    StartPointDetector, WaypointReader, normalize_frame)
+                    LadderPitDetector, StartPointDetector, WaypointReader,
+                    normalize_frame, InteractPromptDetector,
+)
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / 'config.json'
@@ -51,24 +53,91 @@ CONFIG_PATH = ROOT / 'config.json'
 # logging
 # ---------------------------------------------------------------------------
 class Logger:
-    def __init__(self, log_dir=None):
+    """Лог с тремя уровнями: brief (только события), normal (+подробности), detail (всё).
+
+    Уровень задаётся в config.json: {"logging": {"level": "brief"}}.
+    Повторы одинаковой строки подряд схлопываются в одну с счётчиком — иначе
+    циклы ожидания забивают файл сотнями идентичных строк.
+    """
+    LEVELS = {'brief': 1, 'normal': 2, 'detail': 3}
+    # Строки, которые печатаются только в режиме detail.
+    NOISE = ('[ввод] зажаты', 'Shift перезажат повторно', '[ввод] клавиша',
+             '[ввод] ЛКМ зажата')
+
+    def __init__(self, log_dir=None, level='normal'):
         logs = Path(log_dir) if log_dir is not None else ROOT / 'logs'
         logs.mkdir(parents=True, exist_ok=True)
         self.dir = logs
         self.path = logs / f'session_{datetime.now():%Y%m%d_%H%M%S}.log'
         self._file = self.path.open('a', encoding='utf-8')
+        self.level = 'normal'
+        self._last = None
+        self._last_t = 0.0
+        self._repeat = 0
+        self.set_level(level)
 
-    def __call__(self, message: str):
-        line = f'[{datetime.now():%H:%M:%S.%f}'[:-3] + f'] {message}'
+    def set_level(self, level):
+        name = str(level or 'normal').strip().lower()
+        self.level = name if name in self.LEVELS else 'normal'
+        self._write(f'уровень лога: {self.level}')
+
+    def _write(self, line):
         print(line, flush=True)
         self._file.write(line + '\n')
         self._file.flush()
+
+    def __call__(self, message: str, level: str = 'normal'):
+        # brief скрывает только строки с level='detail' и «шум» ввода;
+        # normal — только level='detail'; detail — всё.
+        need = 3 if str(level).strip().lower() == 'detail' else 1
+        if need > self.LEVELS[self.level]:
+            return
+        if self.level == 'brief' and any(n in message for n in self.NOISE):
+            return
+        now = time.monotonic()
+        if message == self._last and (now - self._last_t) < 20.0:
+            self._repeat += 1
+            self._last_t = now
+            return
+        if self._repeat:
+            self._write(f'{" " * 11}... предыдущая строка повторилась ещё '
+                        f'{self._repeat} раз(а) — больше не печатаю.')
+            self._repeat = 0
+        self._last = message
+        self._last_t = now
+        self._write(f'[{datetime.now():%H:%M:%S.%f}'[:-3] + f'] {message}')
 
     def close(self):
         try:
             self._file.close()
         except Exception:
             pass
+
+
+class LazyDetector:
+    """Обёртка: тяжёлый детектор создаётся при первом обращении.
+
+    Загрузка эталонов SIFT (StartPointDetector ~2 с, BoundaryDetector ~0.4 с)
+    нужна только старым маршрутным режимам. В режиме waypoint_nav эти
+    детекторы не используются, поэтому их создание откладывается до первого
+    реального вызова — старт бота быстрее, память не занята.
+    """
+
+    __slots__ = ('_factory', '_obj')
+
+    def __init__(self, factory):
+        self._factory = factory
+        self._obj = None
+
+    def __bool__(self):
+        return True
+
+    def __getattr__(self, name):
+        obj = self._obj
+        if obj is None:
+            obj = self._factory()
+            object.__setattr__(self, '_obj', obj)
+        return getattr(obj, name)
 
 
 # ---------------------------------------------------------------------------
@@ -252,6 +321,24 @@ class FailSafeStop(Exception):
 
 class FocusLost(Exception):
     pass
+
+
+class FellInPit(Exception):
+    """Персонаж упал с платформы — замечено детектором низа у лестницы.
+
+    Бросается прямо из _wp_walk, чтобы прервать любой бег (к метке 2, к метке 3,
+    подход к боссу) в тот момент, когда картинка совпала с нижней площадкой.
+    Ловится в _cycle: бот поднимается по лестнице и продолжает цикл (V30).
+    """
+
+
+class LadderClimbFailed(Exception):
+    """Персонаж упал с платформы и не смог вернуться по лестнице.
+
+    По просьбе владельца это НЕ повод продолжать вслепую: бот пишет в лог,
+    сохраняет скрины в logs/ и завершает работу, чтобы человек посмотрел,
+    что произошло (V27).
+    """
 
 
 class CharDeath(Exception):
@@ -561,6 +648,21 @@ class BossFarmBot:
         # луника позже; пока все атакуют как варвар (см. FIGHT_CLASSES).
         self.fight_class = fight_class if fight_class in FIGHT_CLASSES else 'barbarian'
         self.logs_dir = getattr(log, 'dir', ROOT / 'logs')
+        photo_cfg = (cfg.get('debug') or {}).get('photos') or {}
+        self.photo_cfg = {
+            'enabled': bool(photo_cfg.get('enabled', True)),
+            'min_interval_seconds': float(photo_cfg.get('min_interval_seconds', 3.0)),
+            'max_files': int(photo_cfg.get('max_files', 40)),
+            'keep_hours': float(photo_cfg.get('keep_hours', 48.0)),
+            'cleanup_on_start': bool(photo_cfg.get('cleanup_on_start', True)),
+        }
+        self._photo_last = {}
+        self._photo_saved = 0
+        self._photo_trimmed = 0
+        # Сторож «нет ни одного убийства N минут» (V23). Нужен, чтобы можно было
+        # разрешить неограниченные повторные входы в локацию и при этом не
+        # молотить впустую всю ночь, если навигация реально сломалась.
+        self._last_kill_t = None
         self.inputs = InputController(cfg, log)
         self.controls = Controls(cfg, log)
         self.echo = EchoPromptDetector(cfg.get('echo', {}), self.profile_root)
@@ -582,14 +684,25 @@ class BossFarmBot:
         self.nav_cfg = cfg.get('heading_nav', {})
         self.exit_letter = str(self.nav_cfg.get('exit_letter', 'S')).upper()
         self.approach_letter = str(self.nav_cfg.get('approach_letter', 'N')).upper()
-        self.compass = CompassReader(self.profile_root, float(self.nav_cfg.get('score_threshold', 0.60)))
+        self.compass = LazyDetector(
+            lambda: CompassReader(self.profile_root,
+                                  float(self.nav_cfg.get('score_threshold', 0.60))))
         self.gate_cfg = cfg.get('gate', {})
-        self.gate = GateDetector(self.gate_cfg, self.profile_root)
-        self.boundary = BoundaryDetector(self.profile_root, self.gate_cfg)
+        self.gate = LazyDetector(lambda: GateDetector(self.gate_cfg, self.profile_root))
+        self.boundary = LazyDetector(lambda: BoundaryDetector(self.profile_root, self.gate_cfg))
         self.startpoint_cfg = cfg.get('startpoint', {})
-        self.startpoint = StartPointDetector(self.profile_root, self.startpoint_cfg)
-        self.gate_vision = ExitEntranceDetector(self.cfg.get('gate_vision') or {},
-                                                  self.profile_root)
+        self.startpoint = LazyDetector(
+            lambda: StartPointDetector(self.profile_root, self.startpoint_cfg))
+        self.gate_vision = LazyDetector(
+            lambda: ExitEntranceDetector(self.cfg.get('gate_vision') or {}, self.profile_root))
+        # V26: «мы внизу у лестницы» — распознаём нижнюю площадку, если упали.
+        self.ladder_cfg = cfg.get('ladder') or {}
+        self.ladder_pit = LazyDetector(
+            lambda: LadderPitDetector(self.profile_root, self.ladder_cfg))
+        # Подсказка взаимодействия «[F] ПОДНЯТЬСЯ»: без неё нельзя залезть на
+        # лестницу — сначала надо подойти, затем нажать F, затем держать W (V28).
+        self.prompt = LazyDetector(
+            lambda: InteractPromptDetector(self.profile_root, self.ladder_cfg))
         wp_cfg = cfg.get('waypoint_nav') or {}
         self.waypoints = WaypointReader(self.profile_root) if bool(wp_cfg.get('enabled', False)) else None
         # Daytime "we reached water" cue: the game shows a swimming hint panel
@@ -599,27 +712,46 @@ class BossFarmBot:
         swim_path = self.profile_root / 'assets' / 'swim_hint_template.png'
         if swim_path.exists():
             self.swim_hint_tpl = cv2.imread(str(swim_path), cv2.IMREAD_GRAYSCALE)
-        if self.gate.model_error:
+        # Модель ворот грузим только если секция gate включена: иначе
+        # ленивый детектор создавался бы прямо здесь (V18).
+        if bool((cfg.get('gate') or {}).get('enabled', False)) and self.gate.model_error:
             print(f'[vision] gate-модель: {self.gate.model_error}')
         self._finish_last_press = -1e9
         self._finish_frame_visible = False
         self._finish_seen = False
         self.screen = ScreenGrabber(cfg.get('monitor', 1))
         self.checks = 0
+        self._cleanup_old_photos()
 
     # -- helpers ------------------------------------------------------------
-    def _check_focus_now(self):
-        if self.controls.require_focus:
-            title = foreground_window_title()
-            if self.controls.window_title.lower() not in title.lower():
-                raise FocusLost(f'окно игры не в фокусе (активно: {title!r})')
-
     def _boss_diag(self, det) -> str:
         if not self.bossbar.require_name:
             return f'red_row={det.redness}'
         return (f'имя={det.name_score:.3f} (порог {self.bossbar.name_threshold:.2f}), '
                 f'полоса={"bbox=" + str(det.bar_box) if det.bar_box else "нет"}, '
                 f'сильная={getattr(det, "strong_bar", False)}, red_row={det.redness}')
+
+    # --- перекрытие компаса HUD босса (V3) --------------------------------
+    def _compass_occluded(self, frame) -> bool:
+        """Компас перекрыт HUD босса? Имя и полоса HP босса рисуются в тех же
+        строках, что и полоса компаса (замерено на видео «Блуждающего»:
+        с t=39.6 значки меток не видны вообще, хотя камера на них смотрит).
+        В такой момент «метка исчезла» — это перекрытие, а не прибытие в точку.
+        """
+        bb = getattr(self, 'bossbar', None)
+        if bb is None:
+            return False
+        try:
+            return bool(bb.analyze(frame).present)
+        except Exception:
+            return False
+
+    def _note_occlusion(self, context: str) -> None:
+        now = self.controls.active_time()
+        if now - getattr(self, '_occl_logged_at', -1e9) < 3.0:
+            return
+        self._occl_logged_at = now
+        self.log(f'{context}: компас перекрыт HUD босса — исчезновение метки не засчитываю.')
 
     def _maybe_heal(self, context: str, frame=None, max_attempts: int | None = None,
                     verbose: bool = True) -> bool:
@@ -656,9 +788,16 @@ class BossFarmBot:
             if confirm_delay > 0:
                 self.controls.wait(confirm_delay, self.inputs)
             again = self.player_health.read(normalize_frame(self.screen.grab()))
+            # V8: один сбой чтения не должен отменять лечение — пробуем ещё 2 раза.
+            _rereads = 0
+            while (not again.ok or again.ratio is None) and _rereads < 2:
+                _rereads += 1
+                if confirm_delay > 0:
+                    self.controls.wait(confirm_delay, self.inputs)
+                again = self.player_health.read(normalize_frame(self.screen.grab()))
             if not again.ok or again.ratio is None:
                 if verbose:
-                    self.log(f'HP персонажа: повторное чтение не удалось ({context}) — '
+                    self.log(f'HP персонажа: повторное чтение не удалось 3 раза ({context}) — '
                              'лечение пропущено, вслепую не жму.')
                 return False
             if again.ratio >= threshold:
@@ -947,13 +1086,89 @@ class BossFarmBot:
 
     # -- compass / visual heading navigation --------------------------------
     def _save_nav_photo(self, frame: np.ndarray, tag: str):
-        """Keep a debug frame of what the compass navigation saw."""
+        """Сохранить кадр-улику (не чаще, чем раз в min_interval_seconds на тег).
+
+        Раньше метод писал файл на каждое срабатывание: при зацикленной ошибке
+        в logs/ накапливались тысячи nav_*.jpg. Теперь: выключатель
+        (debug.photos.enabled), троттлинг по тегу и жёсткий лимит
+        debug.photos.max_files — старые кадры удаляются автоматически.
+        """
+        cfg = self.photo_cfg
+        if not cfg['enabled']:
+            return None
+        now = time.monotonic()
+        last = self._photo_last.get(tag, 0.0)
+        if now - last < cfg['min_interval_seconds']:
+            return None
+        self._photo_last[tag] = now
         try:
             path = self.logs_dir / f'nav_{datetime.now().strftime("%H%M%S")}_{tag}.jpg'
             cv2.imwrite(str(path), frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            self._photo_saved += 1
+            self._photo_trim()
             return path
         except Exception:
             return None
+
+    def _nav_photos(self):
+        try:
+            return sorted(self.logs_dir.glob('nav_*.jpg'), key=lambda f: f.stat().st_mtime)
+        except Exception:
+            return []
+
+    def _mark_kill(self):
+        self._last_kill_t = self.controls.active_time()
+
+    def _no_kill_guard(self, where: str):
+        """Остановиться, если босса не убивали слишком долго (V23)."""
+        limit_min = float(self.cfg.get('no_kill_stop_minutes', 20.0))
+        if limit_min <= 0 or self._last_kill_t is None:
+            return
+        idle = self.controls.active_time() - self._last_kill_t
+        if idle >= limit_min * 60.0:
+            raise RuntimeError(
+                f'Нет ни одного убитого босса {idle / 60.0:.0f} мин ({where}) — '
+                f'останавливаюсь (config: no_kill_stop_minutes = {limit_min:g}). '
+                'Проверьте метки/полосу на компасе; логи и nav_*.jpg в logs.')
+
+    def _photo_trim(self):
+        """Оставить только max_files самых свежих кадров nav_*.jpg."""
+        limit = int(self.photo_cfg['max_files'])
+        if limit <= 0:
+            return
+        files = self._nav_photos()
+        if len(files) <= limit:
+            return
+        removed = 0
+        for f in files[:-limit]:
+            try:
+                f.unlink()
+                removed += 1
+            except Exception:
+                pass
+        self._photo_trimmed += removed
+        if removed:
+            self.log(f'[фото] удалил {removed} старых кадров (лимит {limit}).', level='detail')
+
+    def _cleanup_old_photos(self):
+        """Стартовая чистка: снести старые nav_*.jpg и всё, что сверх лимита."""
+        if not self.photo_cfg['cleanup_on_start']:
+            return
+        hours = float(self.photo_cfg['keep_hours'])
+        cutoff = time.time() - hours * 3600.0
+        removed = 0
+        for f in self._nav_photos():
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
+                    removed += 1
+            except Exception:
+                pass
+        self._photo_trim()
+        total = len(self._nav_photos())
+        if removed or total:
+            self.log(f'[фото] чистка при старте: удалено {removed}, осталось {total} '
+                     f'(лимит {self.photo_cfg["max_files"]}, хранение {hours:.0f} ч).')
 
     def _align_heading(self, letter: str, context: str) -> bool:
         """Turn the camera until compass letter S or N is centred.
@@ -1434,17 +1649,54 @@ class BossFarmBot:
         bar_seen_at = None
         bb_streak = 0
         bb_first_at = None
+        # --- V10/V11: подтверждение полосы без штрафа за мерцание --------
+        # Раньше требовалось bb_need кадров ПОДРЯД, и любой пропуск сбрасывал
+        # и счётчик, и время «первого появления». В живой сессии из 20 циклов
+        # лаг подтверждения гулял 0.29-0.90 с, а имя (главный признак) давало
+        # score 0.470-0.777 при пороге 0.55 — то есть серия рвалась на ровном
+        # месте, и бот всё это время бежал спринтом (~8 м/с) мимо босса.
+        # Теперь: подтверждение «bb_min_hits из последних bb_need кадров», и
+        # «первое появление» обнуляется только если полоса пропала на
+        # confirm_grace_seconds.
+        bb_cfg = cfg.get('boss_bar') or {}
+        bb_min_hits = max(1, min(bar_need, int(bb_cfg.get('confirm_min_hits', max(1, bar_need - 1)))))
+        bb_grace = max(0.0, float(bb_cfg.get('confirm_grace_seconds', 0.5)))
+        bb_hist = []
+        bb_last_seen_at = None
+        # --- V11: на время подтверждения и добега идём ШАГОМ, а не спринтом.
+        slow_on_bar = bool(bb_cfg.get('slow_on_bar', True))
+        # Не тормозить, если полоса была видна уже на первом кадре подхода:
+        # значит босс/его HUD видны издалека (бывает в светлых локациях, где
+        # полоса висит с 15-20 м) — идти шагом весь путь было бы слишком долго.
+        slow_min_elapsed = max(0.0, float(bb_cfg.get('slow_on_bar_min_elapsed_seconds', 0.5)))
+        walking_confirm = False
+        # --- V14: контроль «бегу без метки» (в подходе его не было вообще)
+        blind_warn = max(0.5, float((cfg.get('waypoint_nav') or {}).get('blind_warn_seconds', 3.0)))
+        last_seen_marker = 0.0
+        last_seen_marker_x = 0.0
+        blind_warned = False
+        # --- V16: «метка в центре, бегу, а босса нет» = упёрлись в геометрию.
+        # В живой сессии такой подход молотил 30 с: distance_stuck не работает
+        # (цифры над ① не читаются), motion_stuck не срабатывает (в локации
+        # анимируются трава/пыль/эффекты), и единственной защитой оставался
+        # общий таймаут подхода.
+        _wn_cfg = cfg.get('waypoint_nav') or {}
+        aimed_tol = max(8.0, float(bb_cfg.get('approach_aimed_tolerance_px',
+                                             float(_wn_cfg.get('tolerance_px', 8.0)) * 4.0)))
+        no_progress_after = max(3.0, float(bb_cfg.get('no_progress_seconds', 8.0)))
+        no_progress_hits = 0
+        no_progress_max = max(1, int(bb_cfg.get('no_progress_max_unsticks', 3)))
+        aimed_since = None
+        # --- V17: длинный слепой прогон — остановиться и поискать метку камерой.
+        blind_rescan_after = max(1.0, float(_wn_cfg.get('blind_rescan_seconds', 4.0)))
+        blind_rescan_max = max(0, int(_wn_cfg.get('blind_rescan_max', 2)))
+        blind_rescans = 0
         min_marker_dist = None
         marker_stop_streak = 0
         marker_missing_streak = 0
         next_steer = 0.0
         next_shift = shift_repress
-        stuck_after = float((cfg.get('waypoint_nav') or {}).get('stuck_seconds', 5.0))
         shift_gap = float(cfg.get('shift_delay_seconds', 0.08))
-        last_dist = None
-        last_change = 0.0
-        prev_small = None
-        last_motion = 0.0
         escape_scenario = 0
         full_unstick = bool((cfg.get('waypoint_nav') or {}).get(
             'unstick_three_stage_enabled', False))
@@ -1461,13 +1713,20 @@ class BossFarmBot:
                 death_hits = self._death_hits(frame, death_hits)
                 d_now = self.waypoints.detect(frame).get(num)
                 dist_now = d_now.distance if d_now is not None else None
-                distance_stuck = False
-                if dist_now is not None:
-                    if last_dist is None or dist_now != last_dist:
-                        last_dist = dist_now
-                        last_change = elapsed
-                    elif elapsed - last_change >= stuck_after:
-                        distance_stuck = True
+                if d_now is not None:
+                    last_seen_marker = elapsed
+                    last_seen_marker_x = d_now.center_x
+                    blind_warned = False
+                elif (not blind_warned) and (elapsed - last_seen_marker) >= blind_warn:
+                    self.log(f'Подход: метка {num} не видна {elapsed - last_seen_marker:.0f} с — '
+                             f'бегу по прямой вслепую (последний x={last_seen_marker_x:.0f}). '
+                             'Если так каждый цикл — проверьте метки/компас.')
+                    blind_warned = True
+                if d_now is not None and abs(d_now.center_x - float(_wn_cfg.get('center_x', 960.0))) <= aimed_tol:
+                    if aimed_since is None:
+                        aimed_since = elapsed
+                else:
+                    aimed_since = None
                 if dist_now is not None:
                     min_marker_dist = (dist_now if min_marker_dist is None
                                        else min(min_marker_dist, dist_now))
@@ -1477,18 +1736,44 @@ class BossFarmBot:
                 else:
                     marker_missing_streak += 1
                     marker_stop_streak = 0
-                small = cv2.cvtColor(cv2.resize(frame, (96, 54)), cv2.COLOR_BGR2GRAY).astype(np.float32)
-                if prev_small is not None and float(np.mean(np.abs(small - prev_small))) > 0.8:
-                    last_motion = elapsed
-                prev_small = small
-                motion_stuck = elapsed - last_motion >= stuck_after
-                if distance_stuck or motion_stuck:
+                if (bar_seen_at is None and d_now is None
+                        and (elapsed - last_seen_marker) >= blind_rescan_after
+                        and blind_rescans < blind_rescan_max):
+                    blind_rescans += 1
+                    self.log(f'Подход: метка {num} не видна {elapsed - last_seen_marker:.0f} с — '
+                             f'останавливаюсь и ищу её камерой ({blind_rescans}/{blind_rescan_max}).')
+                    self.inputs.key_up('w')
+                    self.inputs.key_up('shift')
+                    found = self._wp_align_retry(num, 'Подход (поиск метки)', rounds=1)
+                    self.inputs.key_down('w')
+                    self.controls.wait(shift_gap, self.inputs)
+                    if found is not None:
+                        last_seen_marker = self.controls.active_time() - start
+                        blind_warned = False
+                        aimed_since = None
+                        if not walking_confirm:
+                            self.inputs.key_down('shift')
+                    else:
+                        self.log('Подход: метку найти не удалось — отдаю восстановлению.')
+                        return False
+                    continue
+                # distance_stuck/motion_stuck удалены: цифры над меткой почти не
+                # читаются, а анимированная трава «двигает» картинку. Застревание
+                # ловит aimed_since (V16) и общий таймаут подхода.
+                no_progress = (aimed_since is not None
+                               and (elapsed - aimed_since) >= no_progress_after)
+                if no_progress:
                     reasons = []
-                    if distance_stuck:
-                        reasons.append(f'расстояние до метки {num} не меняется '
-                                       f'({dist_now} м, {elapsed - last_change:.0f} с)')
-                    if motion_stuck:
-                        reasons.append(f'картинка не меняется ({elapsed - last_motion:.0f} с)')
+                    if no_progress:
+                        reasons.append(f'метка {num} в центре {elapsed - aimed_since:.0f} с, '
+                                       'а полосы босса нет — похоже, упёрлись')
+                        no_progress_hits += 1
+                        if no_progress_hits >= no_progress_max:
+                            self.log(f'Подход: {no_progress_hits} попытки без продвижения — '
+                                     'прекращаю подход и отдаю восстановлению '
+                                     '(вместо ожидания общего таймаута).')
+                            self._save_nav_photo(frame, 'wp_approach_noprogress')
+                            return False
                     if full_unstick:
                         self.log(f'Подход: застревание — {"; ".join(reasons)}; '
                                  f'сценарий выхода {escape_scenario + 1}/4.')
@@ -1499,15 +1784,13 @@ class BossFarmBot:
                     # После манёвра снова бежим к цели и заново замеряем прогресс.
                     self.inputs.key_down('w')
                     self.controls.wait(shift_gap, self.inputs)
-                    self.inputs.key_down('shift')
+                    if not walking_confirm:
+                        self.inputs.key_down('shift')
                     elapsed = self.controls.active_time() - start
-                    last_dist = None
-                    last_change = elapsed
-                    last_motion = elapsed
-                    prev_small = None
                     min_marker_dist = None
                     marker_stop_streak = 0
                     marker_missing_streak = 0
+                    aimed_since = None
                     next_shift = elapsed + shift_repress
                     continue
                 # Фолбэк остановки по метке: полоса так и не подтвердилась (босс
@@ -1541,13 +1824,24 @@ class BossFarmBot:
                 if bar_seen_at is None:
                     det = self.bossbar.analyze(frame)
                     if det.present:
-                        if bb_streak == 0:
+                        if bb_first_at is None:
                             bb_first_at = elapsed
-                        bb_streak += 1
-                    else:
-                        bb_streak = 0
+                        bb_last_seen_at = elapsed
+                        # V11: полоса видна впервые — снимаем спринт до конца добега.
+                        if (slow_on_bar and not walking_confirm
+                                and elapsed >= slow_min_elapsed):
+                            walking_confirm = True
+                            self.inputs.key_up('shift')
+                            self.log('Подход: полоса видна впервые — дальше иду шагом до '
+                                     'подтверждения и остановки (так меньше перебега).')
+                    elif (bb_first_at is not None and bb_last_seen_at is not None
+                          and elapsed - bb_last_seen_at >= bb_grace):
                         bb_first_at = None
-                    if bb_streak >= bar_need:
+                    bb_hist.append(bool(det.present))
+                    if len(bb_hist) > bar_need:
+                        bb_hist = bb_hist[-bar_need:]
+                    bb_streak = sum(bb_hist)
+                    if bb_streak >= bb_min_hits:
                         # Добег (extra) отсчитывается от ПЕРВОГО появления полосы,
                         # а не от кадра подтверждения: лаг подтверждения плавает
                         # от периода цикла и давал разброс точки остановки.
@@ -1578,9 +1872,17 @@ class BossFarmBot:
                         self.inputs.key_up('w')
                         self.inputs.key_up('shift')
                         self._engage_middle_target()
+                    # V15: фиксируем, как выглядела полоса уже в точке боя —
+                    # по этим числам за один прогон калибруется «полоса в кадре целиком».
+                    try:
+                        _st = self.bossbar.analyze(frame)
+                    except Exception:
+                        _st = None
+                    if _st is not None:
+                        self.log(f'Подход: стоп в точке боя — {self._boss_diag(_st)}.')
                     self.log(f'Подход: добежал до босса (ещё {extra:.1f} с после полосы) — начинаю бой.')
                     return True
-                if elapsed >= next_shift:
+                if elapsed >= next_shift and not walking_confirm:
                     self.inputs.key_up('shift')
                     self.controls.wait(0.03, self.inputs)
                     self.inputs.key_down('shift')
@@ -1680,7 +1982,8 @@ class BossFarmBot:
 
     def _wp_walk(self, num: int, context: str, timeout: float, stop_check,
                  min_walk: float = 0.0, read_distance: bool = True,
-                 sprint: bool = True) -> bool:
+                 sprint: bool = True, planned_timeout: bool = False,
+                 stop_on_freeze: bool = False) -> bool:
         """W(+Shift) к метке num; stop_check(frame) -> True — остановиться.
         sprint=False — идти шагом без Shift (не нажимать и не перезажимать).
 
@@ -1717,9 +2020,39 @@ class BossFarmBot:
         last_motion = 0.0
         escape_scenario = 0
         last_unstick_at = 0.0
+        # V5: контроль «бегу без метки» — раньше такой прогон в логе не виден.
+        blind_warn = max(0.5, float((cfg.get('waypoint_nav') or {}).get(
+            'blind_warn_seconds', 3.0)))
+        last_seen = 0.0
+        last_seen_x = 0.0
+        blind_warned = False
         full_unstick = bool((cfg.get('waypoint_nav') or {}).get(
             'unstick_three_stage_enabled', False))
+        # V24: «пролаг» на выходе из локации как сигнал остановки.
+        # В записи владельца картинка встаёт на 0.13-0.20 с ровно в тот момент,
+        # когда он останавливается у края платформы и разворачивается (замер по
+        # видео: t=34.1, 69.2, 97.3-100.0 с; больше нигде в цикле такого нет).
+        # Ловим это как «кадры перестали отличаться» и тормозим, не доезжая
+        # до края; повторный запуск на 1.7 с остаётся страховкой сверху.
+        wn_cfg = cfg.get('waypoint_nav') or {}
+        freeze_seconds = float(wn_cfg.get('exit_freeze_seconds', 0.15))
+        freeze_diff = float(wn_cfg.get('exit_freeze_diff', 0.30))
+        freeze_min_run = float(wn_cfg.get('exit_freeze_min_run_seconds', 0.6))
+        freeze_backup = float(wn_cfg.get('exit_freeze_backup_seconds', 0.0))
+        freeze_since = None
+        prev_freeze = None
         death_hits = 0
+        pit_interval = max(0.5, float(self.ladder_cfg.get('watch_interval_seconds', 2.0)))
+        watch_pit = bool(self.ladder_cfg.get('enabled', True)) and bool(
+            self.ladder_cfg.get('watch_enabled', True))
+        next_pit_check = pit_interval
+        # V32: если бот несколько раз подряд застрял, камера может смотреть в
+        # стену — тогда обычный контроль падения ничего не видит. В этом случае
+        # раз в stuck_sweep_every_seconds крутим камеру и ищем низ у лестницы.
+        stuck_hits = 0
+        stuck_sweep_after = max(1, int(self.ladder_cfg.get('stuck_sweep_after', 2)))
+        stuck_sweep_every = float(self.ladder_cfg.get('stuck_sweep_every_seconds', 15.0))
+        next_stuck_sweep = 0.0
         three_stage_unstick = (num == 2 and full_unstick)
         unstick_fallback_after = float((cfg.get('waypoint_nav') or {}).get(
             'unstick_fallback_seconds', 0.0))
@@ -1728,17 +2061,42 @@ class BossFarmBot:
                 self.controls.checkpoint(self.inputs)
                 elapsed = self.controls.active_time() - start
                 if elapsed >= timeout:
+                    if planned_timeout:
+                        # V7: штатный пробег по таймеру (метка 3) — это не авария
+                        # и не «таймаут»: возвращаем True, чтобы аналитика сессии
+                        # не считала цикл нештатным.
+                        self.log(f'{context}: пробег {timeout:g} с по таймеру завершён '
+                                 '(штатно) — стоп.')
+                        return True
                     self.log(f'{context}: таймаут {timeout:.0f} с у метки {num} — стоп.')
                     return False
                 if escape_scenario != 0 and elapsed - last_unstick_at >= 2.0 * stuck_after:
                     escape_scenario = 0
                 frame = normalize_frame(self.screen.grab())
                 death_hits = self._death_hits(frame, death_hits)
+                # V30: контроль падения прямо на бегу (метка 2, метка 3, подход).
+                if watch_pit and elapsed >= next_pit_check and elapsed >= min_walk:
+                    next_pit_check = elapsed + pit_interval
+                    if self._fell_in_pit(frame):
+                        self.log(f'{context}: упал с платформы — прерываю бег, '
+                                 'поднимаюсь по лестнице.')
+                        self.inputs.key_up('w')
+                        self.inputs.key_up('shift')
+                        raise FellInPit(context)
                 if elapsed >= min_walk and stop_check(frame):
                     self.log(f'{context}: условие остановки выполнено (метка {num}).')
                     return True
                 d_now = self.waypoints.detect(frame, read_distance=read_distance).get(num)
                 dist_now = d_now.distance if d_now is not None else None
+                if d_now is not None:
+                    last_seen = elapsed
+                    last_seen_x = d_now.center_x
+                    blind_warned = False
+                elif (not blind_warned) and (elapsed - last_seen) >= blind_warn:
+                    self.log(f'{context}: метка {num} не видна {elapsed - last_seen:.0f} с — '
+                             f'бегу вслепую (последний x={last_seen_x:.0f}). '
+                             'Проверьте, не перекрыл ли компас HUD или другая метка.')
+                    blind_warned = True
                 distance_stuck = False
                 if dist_now is not None:
                     if last_dist is None or dist_now != last_dist:
@@ -1750,6 +2108,34 @@ class BossFarmBot:
                 if prev_small is not None and float(np.mean(np.abs(small - prev_small))) > 0.8:
                     last_motion = elapsed
                 prev_small = small
+                # V24: стоп по «пролагу» (картинка встала), только на выходе к метке 3.
+                if stop_on_freeze and prev_freeze is not None and elapsed >= freeze_min_run:
+                    f_diff = float(np.mean(np.abs(small - prev_freeze)))
+                    now_t = self.controls.active_time()
+                    if f_diff < freeze_diff:
+                        if freeze_since is None:
+                            freeze_since = now_t
+                        elif (now_t - freeze_since) >= freeze_seconds:
+                            self.log(f'{context}: картинка встала на '
+                                     f'{now_t - freeze_since:.2f} с — это пролаг на выходе '
+                                     f'из локации, стоп и разворот ({elapsed:.2f} с из '
+                                     f'{timeout:g} с, кадр сохранён).')
+                            self.inputs.key_up('w')
+                            self.inputs.key_up('shift')
+                            self._save_nav_photo(frame, 'wp_exit_freeze')
+                            if freeze_backup > 0:
+                                # V25: по просьбе владельца — отойти назад шагом (S),
+                                # а не стоять на краю платформы, и начать цикл заново.
+                                self.log(f'{context}: отхожу назад S {freeze_backup:g} с '
+                                         'и начинаю цикл заново.')
+                                self.inputs.key_down('s')
+                                self.controls.wait(freeze_backup, self.inputs)
+                                self.inputs.key_up('s')
+                                self.controls.wait(0.05, self.inputs)
+                            return True
+                    else:
+                        freeze_since = None
+                prev_freeze = small
                 motion_stuck = elapsed - last_motion >= stuck_after
                 # Страховка для метки 2: анимации травы/пыли/щита могут постоянно
                 # менять картинку, поэтому таймер без реального исчезновения метки
@@ -1774,6 +2160,17 @@ class BossFarmBot:
                     else:
                         self.log(f'{context}: застревание — {"; ".join(reasons)}; жму Space ×3.')
                         self._wp_jump_unstick()
+                    stuck_hits += 1
+                    if watch_pit and stuck_hits >= stuck_sweep_after and elapsed >= next_stuck_sweep:
+                        next_stuck_sweep = elapsed + stuck_sweep_every
+                        stuck_hits = 0
+                        self.log(f'{context}: застревания подряд — проверяю камерой, '
+                                 'не упал ли я вниз к лестнице.')
+                        found, sc = self._look_for_ladder(restore_on_miss=True)
+                        if found:
+                            self.inputs.key_up('w')
+                            self.inputs.key_up('shift')
+                            raise FellInPit(context)
                     # Снова бежим к метке num и заново замеряем прогресс.
                     self.inputs.key_down('w')
                     self.controls.wait(shift_gap, self.inputs)
@@ -1847,10 +2244,15 @@ class BossFarmBot:
         hidden_stop = bool(wn.get('stop_when_marker_hidden', False))
         confirm_missing = max(1, int(wn.get('marker2_hidden_confirm_frames', 3)))
         close_m = float(wn.get('close_distance_m', 8.0))
+        # V4: не засчитывать «метка 2 исчезла», если её ни разу не видели
+        # в этой фазе и если прошло меньше min_walk2 секунд.
+        min_walk2 = max(0.0, float(wn.get('marker2_min_walk_seconds', 0.6)))
         start = self.controls.active_time()
         missing = 0
         death_hits = 0
         pulses = 0
+        seen_once = False
+        blind_warned = False
         while True:
             self.controls.checkpoint(self.inputs)
             if self.controls.active_time() - start >= timeout:
@@ -1862,17 +2264,38 @@ class BossFarmBot:
             d = self.waypoints.detect(frame, read_distance=not hidden_stop).get(2)
             if hidden_stop:
                 if d is None:
-                    missing += 1
-                    if missing >= confirm_missing:
-                        self.log(f'Метка 2 исчезла с компаса ({confirm_missing} кадра подряд) — '
-                                 'точка достигнута шагами W, новый цикл.')
-                        return True
-                    # Метка пропала: подтверждение — сразу следующим кадром,
-                    # без ожидания tap_off и без новых нажатий W.
-                    self.controls.wait(0.03, self.inputs)
-                    continue
-                missing = 0
-                self._wp_steer_once(2, context, frame)
+                    # V3: HUD босса полностью перекрывает полосу компаса —
+                    # «исчезновение» в этот момент ложное.
+                    if self._compass_occluded(frame):
+                        self._note_occlusion(context)
+                        missing = 0
+                        self.controls.wait(0.05, self.inputs)
+                        continue
+                    elapsed_tap = self.controls.active_time() - start
+                    # V4: до первой встречи метки и до min_walk2 исчезновение
+                    # не считается прибытием (иначе фаза закрывается мгновенно,
+                    # если ② ещё не попала в поле зрения после разворота).
+                    if (not seen_once) or elapsed_tap < min_walk2:
+                        if not blind_warned:
+                            self.log(f'{context}: метка 2 ещё не появлялась в этой фазе '
+                                     f'({elapsed_tap:.1f} с) — исчезновение не засчитываю.')
+                            blind_warned = True
+                        missing = 0
+                    else:
+                        missing += 1
+                        if missing >= confirm_missing:
+                            self.log(f'Метка 2 исчезла с компаса ({confirm_missing} кадра подряд) — '
+                                     'точка достигнута шагами W, новый цикл.')
+                            return True
+                        # Метка пропала: подтверждение — сразу следующим кадром,
+                        # без ожидания tap_off и без новых нажатий W.
+                        self.controls.wait(0.03, self.inputs)
+                        continue
+                else:
+                    seen_once = True
+                    blind_warned = False
+                    missing = 0
+                    self._wp_steer_once(2, context, frame)
             else:
                 if d is not None and d.distance is not None and d.distance < close_m:
                     self.log(f'Метка 2: расстояние {d.distance} м < {close_m:.0f} м — переключаюсь.')
@@ -1985,6 +2408,10 @@ class BossFarmBot:
                         prev_dist = None
                 if marker_hidden_stop:
                     if d is None:
+                        # V3: компас перекрыт HUD босса — не считаем исчезновением.
+                        if self._compass_occluded(fr):
+                            self._note_occlusion('Метка 2 (шаг)')
+                            return False
                         missing_streak += 1
                         if missing_streak < confirm_missing:
                             return False
@@ -2037,20 +2464,25 @@ class BossFarmBot:
         self._turn_at_cycle_start()
         self._maybe_heal('в начале нового цикла')
         wn = cfg.get('waypoint_nav') or {}
-        two_markers = int(wn.get('markers', 3)) <= 2
-        wait_after_return = float(wn.get('boss_wait_after_return_seconds', 10.0))
+        # Окно «полоса босса должна появиться за N секунд» — для ЛЮБОГО подхода
+        # (и первого в цикле, и после повторного входа). Не появилась — значит
+        # босса в локации нет: выходим из локации и заходим снова (V25).
+        _bar_window = float(wn.get('approach_bar_seconds',
+                                   wn.get('reentry_approach_seconds', 6.0)))
+        # 0 или минус — «не ограничивать» (старое поведение: общий таймаут подхода).
+        wait_after_return = _bar_window if _bar_window > 0 else None
+        reentry_max = max(0, int(wn.get('respawn_reentry_max', 3)))
         # 1) к боссу по метке ①
         # После возврата по ② метка ① может быть полностью скрыта под ней на
         # компасе. В этом случае первый раз наводимся по видимой ② (они совпали).
         proxy_marker = 2 if getattr(self, '_wp1_use_marker2_proxy', False) else None
-        after_return = proxy_marker == 2 and two_markers
         self._wp1_use_marker2_proxy = False
         recovery_attempts = 0
         while True:
             if self._wp_align_retry(1, 'Вход к боссу (метка 1)',
                                     proxy_marker=proxy_marker) is None:
                 raise RuntimeError('Метка 1 не найдена на компасе — цикл остановлен.')
-            approach_timeout = wait_after_return if after_return else None
+            approach_timeout = wait_after_return
             if self._wp_walk_to_boss(1, timeout=approach_timeout):
                 if bool((cfg.get('boss_bar') or {}).get('engage_middle_click', False)):
                     # _engage_middle_target уже нажал СКМ и сразу зажал ЛКМ —
@@ -2060,30 +2492,453 @@ class BossFarmBot:
                 if self._wait_for_boss_bar(float(cfg.get('boss_appear_timeout_seconds', 15.0))):
                     break
                 self.log('Полоса босса пропала (ложное срабатывание) — продолжаю подход по метке 1.')
-                # Босс уже подтверждался, поэтому это не случай «выход не завершён».
-                after_return = False
                 continue
-            if not after_return or not two_markers:
-                raise RuntimeError('Полоса босса не появилась во время подхода по метке 1. '
-                                   'Проверьте положение/метку компаса; цикл остановлен.')
+            # Босса нет → он респавнится только после выхода из локации и
+            # повторного входа. Поэтому не ждём таймер, а выходим и заходим.
+            self._no_kill_guard('повторные выходы-входы по метке 1')
+            # V26: если кадр совпал с низом под лестницей — мы упали; поднимаемся,
+            # и только потом думаем про выход-вход.
+            if self._recover_from_pit('Подход (полосы нет)'):
+                continue
+            if reentry_max > 0 and recovery_attempts >= reentry_max:
+                raise RuntimeError(
+                    f'Босс не появился за {recovery_attempts} попыток выхода-входа '
+                    f'(waypoint_nav.respawn_reentry_max = {reentry_max}) — цикл остановлен. '
+                    'Проверьте метку/положение на компасе (смотрите nav_*.jpg в logs).')
             recovery_attempts += 1
-            self.log(f'Босс не появился за {wait_after_return:g} с после возврата — вероятно, '
-                     f'выход не завершён. Возвращаюсь к метке 2 '
-                     f'(попытка {recovery_attempts}, ограничения нет).')
-            while not self._wp_go_to_marker2('Повторный выход (босс не появился)'):
-                self.log('Повторный выход к метке 2 не завершён — пробую снова.')
+            self.log(f'Подход: полосы босса нет — выхожу из локации и захожу снова, '
+                     f'чтобы он респавнился (попытка {recovery_attempts}'
+                     f'{" из " + str(reentry_max) if reentry_max > 0 else ", ограничения нет"}).')
+            exit_try = 0
+            # Первый повторный выход — с пролаг-стопом; если и это не помогло,
+            # дальше выходим «по полной» (1.7 с), чтобы локация точно сменилась.
+            allow_freeze = recovery_attempts <= 1
+            while not self._wp_leave_location('Повторный выход (босса нет)',
+                                              freeze_stop=allow_freeze):
+                exit_try += 1
+                if exit_try > 3:
+                    raise RuntimeError('Выход из локации не выполняется — цикл остановлен '
+                                       '(смотрите nav_*.jpg в logs).')
+                self.log(f'Повторный выход не завершён — пробую снова ({exit_try}/3).')
                 self.controls.wait(float(wn.get('marker2_retry_pause_seconds', 1.0)), self.inputs)
-            self._maybe_heal('после повторного возврата к метке 2')
+            self._maybe_heal('после повторного выхода')
             self._wp1_use_marker2_proxy = True
             proxy_marker = 2
-            after_return = True
-            self.log('Повторный выход выполнен — снова иду к метке 1.')
+            self.log('Повторный вход выполнен — снова иду к метке 1'
+                     + (f' и жду полосу {wait_after_return:g} с.'
+                        if wait_after_return else ' (окно на полосу не ограничено).'))
             continue
         ok = self._fight()
         self.inputs.release_all()
         if not ok:
             return False
+        self._mark_kill()
         return self._after_victory()
+
+    # -- V26: восстановление после падения с платформы ----------------------
+    def _pit_score(self, frame=None) -> tuple[bool, float]:
+        if frame is None:
+            frame = normalize_frame(self.screen.grab())
+        return self.ladder_pit.reached(frame)
+
+    def _look_for_ladder(self, restore_on_miss: bool = False) -> tuple[bool, float]:
+        """Найти лестницу поворотом камеры: вернуть (виден ли низ, лучший счёт).
+
+        Шаблонного детектора самой лестницы нет: проверено на записи владельца —
+        `matchTemplate` даёт 0.57–0.70 и там, где лестница в кадре, и там, где её
+        нет. Зато SIFT-счёт банка «низ у лестницы» сильно зависит от направления
+        взгляда: в записи он 748 когда камера смотрит на лестницу и 14–51 когда
+        отвернулась. Поэтому крутим камеру шагами и берём угол с максимумом счёта,
+        а затем возвращаемся к нему. Заодно это делает проверку «я внизу»
+        независимой от того, куда камера смотрела в момент падения (V29).
+        """
+        cfg = self.ladder_cfg
+        step = int(cfg.get('sweep_mouse_dx', 400))
+        micro = int(cfg.get('sweep_micro_step', 36))
+        delay = float(cfg.get('sweep_step_delay_seconds', 0.002))
+        settle = float(cfg.get('sweep_settle_seconds', 0.25))
+        legs = max(1, int(cfg.get('sweep_legs', 9)))
+        strong = max(float(cfg.get('sweep_strong_score', 200)), self.ladder_pit.threshold * 3)
+        self.inputs.key_up('w')
+        self.inputs.key_up('shift')
+        best = (-1.0, 0)
+        best_prompt = (-1.0, 0)
+        done = 0
+        for i in range(-legs, legs + 1):
+            if i:
+                self.inputs.mouse_turn(step, micro, delay)
+                done += step
+                self.controls.wait(settle, self.inputs)
+            frame = normalize_frame(self.screen.grab())
+            sc = self.ladder_pit.score(frame, stop_at=strong)
+            okp, sp = self._prompt_visible(frame)
+            if okp and sp > best_prompt[0]:
+                best_prompt = (sp, done)
+            if sc > best[0]:
+                best = (sc, done)
+            self.log(f'  поиск лестницы: шаг {i:+d}, SIFT {sc:.0f}, '
+                     f'подсказка {sp:.2f}', level='detail')
+        if restore_on_miss and best[0] < self.ladder_pit.threshold and best_prompt[0] < 0.0:
+            # Ничего не нашли — возвращаем камеру туда, где она была: этот поиск
+            # запускается из середины бега к метке и не должен сбивать курс (V32).
+            if done:
+                self.inputs.mouse_turn(int(-done), micro, delay)
+                self.controls.wait(settle, self.inputs)
+            self.log('  поиск лестницы: низи не найдено — возвращаю камеру на прежний '
+                     'угол.', level='detail')
+            return False, best[0]
+        if best_prompt[0] >= 0.0:
+            self.log(f'Лестница: на шаге {best_prompt[1] // max(step, 1):+d} видна '
+                     f'подсказка «F ПОДНЯТЬСЯ» ({best_prompt[0]:.2f}) — беру этот угол.',
+                     level='detail')
+            best = (max(best[0], self.ladder_pit.threshold), best_prompt[1])
+        back = best[1] - done
+        if abs(back) >= step // 2:
+            self.log(f'Лестница: лучшее направление найдено (SIFT {best[0]:.0f}) — '
+                     'доворачиваю камеру обратно.', level='detail')
+            self.inputs.mouse_turn(int(-back), micro, delay)
+            self.controls.wait(settle, self.inputs)
+        return best[0] >= self.ladder_pit.threshold, best[0]
+
+    def _fell_in_pit(self, frame=None) -> bool:
+        """Похоже, что персонаж упал с платформы? Только по картинке.
+
+        Два независимых визуальных признака, оба проверяются дважды:
+
+        1) подсказка «F ПОДНЯТЬСЯ» — элемент интерфейса, поэтому от освещения
+           не зависит: в живом тесте владельца 0.96, в рабочей локации максимум
+           0.59 при пороге 0.63 (V31);
+        2) банк «низ у лестницы» — 18 эталонов, в том числе 6 кадров из живого
+           теста (яркое солнце): 458–477 на месте падения против максимум 39 в
+           рабочей локации и 35 наверху (порог 48).
+
+        Никаких таймеров «не двигаюсь» и сравнений расстояний здесь нет, поэтому
+        цикл поиска и «застревания» этот контроль прервать не могут.
+        """
+        cfg = self.ladder_cfg
+        if not bool(cfg.get('enabled', True)) or not bool(cfg.get('watch_enabled', True)):
+            return False
+        confirm = float(cfg.get('watch_confirm_seconds', 0.4))
+        okp, sp = self._prompt_visible(frame)
+        if okp:
+            self.controls.wait(confirm, self.inputs)
+            okp2, sp2 = self._prompt_visible()
+            if okp2:
+                self.log(f'Похоже на падение: на экране подсказка «F ПОДНЯТЬСЯ» '
+                         f'({sp:.2f} и {sp2:.2f}) — это низ у лестницы.')
+                return True
+        ok, sc = self._pit_score(frame)
+        if not ok:
+            return False
+        self.controls.wait(confirm, self.inputs)
+        ok2, sc2 = self._pit_score()
+        if not ok2:
+            return False
+        self.log(f'Похоже на падение: кадр совпал с низом у лестницы '
+                 f'(SIFT {sc:.0f} и {sc2:.0f} ≥ {self.ladder_pit.threshold:.0f}).')
+        return True
+
+    def _prompt_kind(self, frame=None) -> tuple[str | None, float]:
+        """Что на экране: 'up' («F Подняться»), 'down' («F Спуститься») или ничего.
+
+        Кейкап F одинаковый внизу и наверху, поэтому детектор различает целые
+        строки со словом (V32). 'down' — это готовое подтверждение, что мы
+        НАВЕРХУ, и запрет жать F.
+        """
+        if frame is None:
+            frame = normalize_frame(self.screen.grab())
+        return self.prompt.detect(frame)
+
+    def _prompt_visible(self, frame=None) -> tuple[bool, float]:
+        """Видна ли именно подсказка «F ПОДНЯТЬСЯ» (внизу у лестницы)."""
+        kind, score = self._prompt_kind(frame)
+        return kind == 'up', score
+
+    def _approach_ladder_until_prompt(self) -> str | None:
+        """Мелкими шагами подойти к лестнице, пока не появится подсказка F.
+
+        Подсказка — единственный надёжный признак «я у самой лестницы»: она
+        привязана к объекту в мире (замерено по записи: уезжает по экрану
+        x 882–1037, y 652–799) и появляется только когда персонаж подошёл.
+        """
+        cfg = self.ladder_cfg
+        step = float(cfg.get('approach_step_seconds', 0.25))
+        limit = float(cfg.get('prompt_timeout_seconds', 4.0))
+        start = self.controls.active_time()
+        self.inputs.key_up('shift')
+        while True:
+            kind, sc = self._prompt_kind()
+            if kind == 'up':
+                self.log(f'Подъём по лестнице: подсказка «F Подняться» появилась '
+                         f'({sc:.2f}) — жму F.', level='detail')
+                return 'up'
+            if kind == 'down':
+                self.log(f'Подъём по лестнице: на экране «F Спуститься» ({sc:.2f}) — '
+                         'мы наверху, подниматься не нужно.', level='detail')
+                return 'down'
+            if self.controls.active_time() - start >= limit:
+                self.log(f'Подъём по лестнице: подсказки «F Подняться» нет за '
+                         f'{limit:g} с (макс. счёт {sc:.2f}) — я не у лестницы.',
+                         level='detail')
+                return None
+            self.inputs.key_down('w')
+            self.controls.wait(step, self.inputs)
+            self.inputs.key_up('w')
+            self.controls.wait(0.15, self.inputs)
+
+    def _press_interact(self) -> bool:
+        """Нажать F и убедиться, что подсказка ушла (взаимодействие началось)."""
+        cfg = self.ladder_cfg
+        key = str(cfg.get('interact_key', 'f')).lower()
+        hold = float(cfg.get('interact_press_seconds', 0.09))
+        tries = max(1, int(cfg.get('interact_presses', 3)))
+        step = float(cfg.get('interact_step_seconds', 0.18))
+        kind0, sc0 = self._prompt_kind()
+        if kind0 == 'down':
+            self.log(f'Подъём по лестнице: на экране «F Спуститься» ({sc0:.2f}) — мы '
+                     'УЖЕ наверху, F не жму.', level='detail')
+            return False
+        for i in range(1, tries + 1):
+            self.inputs.key_down(key)
+            self.controls.wait(hold, self.inputs)
+            self.inputs.key_up(key)
+            self.controls.wait(0.25, self.inputs)
+            ok, sc = self._prompt_visible()
+            if not ok:
+                self.log(f'Подъём по лестнице: нажал {key.upper()} '
+                         f'({i}/{tries}), подсказка ушла ({sc:.2f}) — лезу на W.',
+                         level='detail')
+                return True
+            self.log(f'Подъём по лестнице: после {key.upper()} ({i}/{tries}) '
+                     f'подсказка ещё видна ({sc:.2f}) — подхожу ближе.',
+                     level='detail')
+            self.inputs.key_down('w')
+            self.controls.wait(step, self.inputs)
+            self.inputs.key_up('w')
+            self.controls.wait(0.15, self.inputs)
+        return False
+
+    def _verify_on_top(self, legs=None) -> bool:
+        """Действительно ли мы наверху? Проверка поворотом камеры.
+
+        Счёт банка падает не только когда персонаж долез: в записи владельца
+        камера на подъёме уходит вбок и внутрь модели, и низ пропадает из кадра.
+        Поэтому после «вышли из низа» бот крутит камеру на ±legs шагов и ищет
+        низ заново: если с любого угла снова виден низ (банк) или подсказка
+        «Подняться» — подъём не удался. «F Спуститься» — наоборот, точное
+        подтверждение верха. В конце камера возвращается на исходный угол.
+        """
+        cfg = self.ladder_cfg
+        legs = int(legs if legs is not None else cfg.get('verify_legs', 2))
+        step = int(cfg.get('sweep_mouse_dx', 400))
+        micro = int(cfg.get('sweep_micro_step', 36))
+        delay = float(cfg.get('sweep_step_delay_seconds', 0.002))
+        settle = float(cfg.get('sweep_settle_seconds', 0.25))
+        done = 0
+        still_bottom = False
+        try:
+            for i in range(-legs, legs + 1):
+                if i:
+                    self.inputs.mouse_turn(step, micro, delay)
+                    done += step
+                    self.controls.wait(settle, self.inputs)
+                frame = normalize_frame(self.screen.grab())
+                in_pit, sc = self._pit_score(frame)
+                kind, psc = self._prompt_kind(frame)
+                if kind == 'down':
+                    self.log(f'Подъём: проверка подтвердила верх — на экране '
+                             f'«F Спуститься» ({psc:.2f}).', level='detail')
+                    return True
+                if in_pit or kind == 'up':
+                    still_bottom = True
+                    self.log(f'Подъём: проверка показала низ у лестницы '
+                             f'(SIFT {sc:.0f}, подсказка {kind or "нет"} {psc:.2f}) — '
+                             'подъём не удался.', level='detail')
+                    break
+        finally:
+            if done:
+                self.inputs.mouse_turn(int(-done), micro, delay)
+                self.controls.wait(settle, self.inputs)
+        return not still_bottom
+
+    def _climb_ladder(self) -> bool:
+        """Подойти к лестнице → нажать F (появившаяся подсказка) → держать W.
+
+        Механика игры (со слов владельца и по записи): к лестнице надо ПОДОЙТИ,
+        появляется подсказка [F] ПОДНЯТЬСЯ, нажимаем F и держим W — персонаж
+        лезет. Поэтому жать F вслепую нельзя: пока подсказки нет, шагаем вперёд
+        (до prompt_timeout_seconds). «Мы наверху» — детектор низа дал счёт ниже
+        порога два раза подряд (одиночное мигание кадра не считается).
+        """
+        cfg = self.ladder_cfg
+        limit = float(cfg.get('climb_seconds', 14.0))
+        check = float(cfg.get('climb_check_seconds', 0.5))
+        # «Мы наверху» — не один кадр: во время подъёма счёт банка иногда
+        # проваливается (кадры «смотрю вверх по лестнице» дают 37–39), поэтому
+        # требуем несколько провалов подряд и минимальное время подъёма (V29).
+        need = max(1, int(cfg.get('climb_confirm_checks', 3)))
+        min_up = float(cfg.get('climb_min_seconds', 2.0))
+        if bool(cfg.get('prompt_enabled', True)):
+            found = self._approach_ladder_until_prompt()
+            if found == 'down':
+                # «F Спуститься» = мы УЖЕ наверху (например, ложное срабатывание
+                # банка). Жать F нельзя: это отправит персонажа вниз (V32).
+                return True
+            if found != 'up':
+                return False
+            if not self._press_interact():
+                return False
+        start = self.controls.active_time()
+        self.inputs.key_up('shift')
+        self.inputs.key_down('w')
+        try:
+            low = 0
+            while True:
+                self.controls.checkpoint(self.inputs)
+                self.controls.wait(check, self.inputs)
+                elapsed = self.controls.active_time() - start
+                ok, sc = self._pit_score()
+                kind, psc = self._prompt_kind()
+                if kind == 'down':
+                    self.log('Подъём по лестнице: на экране «F Спуститься» '
+                             f'({psc:.2f}) — мы наверху.')
+                    return True
+                if not ok and kind != 'up':
+                    low += 1
+                    if low >= need and elapsed >= min_up:
+                        if self._verify_on_top():
+                            self.log('Подъём по лестнице: вышли из низа через '
+                                     f'{elapsed:.1f} с (SIFT {sc:.0f} < '
+                                     f'{self.ladder_pit.threshold:.0f}), проверка '
+                                     'камерой подтвердила верх.')
+                            return True
+                        self.log('Подъём по лестнице: счёт упал, но проверка '
+                                 'камерой показала низ — продолжаю лезть.',
+                                 level='detail')
+                        low = 0
+                else:
+                    low = 0
+                if elapsed >= limit:
+                    self.log(f'Подъём по лестнице: {limit:g} с прошло, всё ещё '
+                             f'внизу (SIFT {sc:.0f}).', level='detail')
+                    return False
+        finally:
+            self.inputs.key_up('w')
+            self.inputs.key_up('shift')
+
+    def _recover_from_pit(self, context: str) -> bool:
+        """Персонаж упал с платформы → подняться по лестнице и вернуться в цикл."""
+        cfg = self.ladder_cfg
+        if not bool(cfg.get('enabled', True)):
+            return False
+        frame = normalize_frame(self.screen.grab())
+        ok, score = self._pit_score(frame)
+        prompt_ok, prompt_sc = self._prompt_visible(frame)
+        if not ok and not prompt_ok:
+            # Камера могла смотреть в сторону: тогда один кадр ничего не докажет.
+            # Ищем лестницу поворотом камеры (по банку низа и по подсказке F) и
+            # остаёмся на лучшем угле (V29, V31).
+            ok, score = self._look_for_ladder()
+            if not ok:
+                return False
+            prompt_ok, prompt_sc = self._prompt_visible()
+        if prompt_ok:
+            self.log(f'{context}: на экране подсказка «F ПОДНЯТЬСЯ» '
+                     f'({prompt_sc:.2f}) — персонаж внизу у лестницы. Поднимаюсь.')
+        else:
+            self.log(f'{context}: кадр совпал с нижней площадкой под лестницей '
+                     f'(SIFT {score:.0f} ≥ {self.ladder_pit.threshold:.0f}) — персонаж '
+                     'упал с платформы. Поднимаюсь по лестнице.')
+        self._save_nav_photo(frame, 'pit_detected')
+        attempts = max(1, int(cfg.get('attempts', 3)))
+        route = self.profile_root / 'routes' / 'ladder_up.json'
+        for i in range(1, attempts + 1):
+            self.log(f'Подъём по лестнице: попытка {i}/{attempts}.')
+            if bool(cfg.get('use_recorded_route', True)) and route.exists():
+                try:
+                    play_route('ladder_up', self.inputs, self.controls, self.cfg, self.log,
+                               tick_interval=0.05, root=self.profile_root)
+                except Exception as exc:
+                    self.log(f'Маршрут ladder_up не проигран ({exc}) — ищу лестницу камерой.')
+                    self._look_for_ladder()
+                    if self._climb_ladder():
+                        break
+            else:
+                if i > 1:
+                    self._look_for_ladder()
+                if self._climb_ladder():
+                    break
+            ok2, sc2 = self._pit_score()
+            if not ok2:
+                break
+            self.log(f'Подъём по лестнице: всё ещё внизу (SIFT {sc2:.0f}).')
+        ok3, sc3 = self._pit_score()
+        if ok3:
+            thr = self.ladder_pit.threshold
+            self.log(f'!!! Подъём по лестнице не удался за {attempts} попыт(ки): '
+                     f'SIFT {sc3:.0f} ≥ {thr:.0f} — персонаж всё ещё внизу '
+                     'под лестницей.')
+            shots = max(1, int(cfg.get('photos_on_fail', 3)))
+            for i in range(shots):
+                fr = normalize_frame(self.screen.grab())
+                tag = 'pit_climb_failed' if i == 0 else f'pit_climb_failed_{i + 1}'
+                self._save_nav_photo(fr, tag)
+                self.controls.wait(0.4, self.inputs)
+            self.log('Скрины сохранены в logs/: nav_*_pit_detected.jpg и '
+                     'nav_*_pit_climb_failed*.jpg.')
+            if bool(cfg.get('stop_on_fail', True)):
+                raise LadderClimbFailed(
+                    'персонаж упал с платформы и не смог подняться по лестнице '
+                    f'за {attempts} попыт(ки)')
+            self.log('Остановка отключена (ladder.stop_on_fail=false) — '
+                     'отдаю восстановлению цикла.')
+            return False
+        self.log('Подъём по лестнице: мы наверху, продолжаю цикл с метки 1.')
+        self._wp1_use_marker2_proxy = True
+        self.controls.wait(0.3, self.inputs)
+        return True
+
+    def _wp_leave_location(self, context: str, freeze_stop: bool = True) -> bool:
+        """Выйти из локации: метка ② (до её исчезновения), затем метка ③.
+
+        Нужно, потому что босс респавнится не по таймеру, а когда игрок вышел
+        из локации и зашёл снова. Значит «босса нет» лечится повторным
+        выходом-входом, а не ожиданием (V18).
+        """
+        cfg = self.cfg
+        wn = cfg.get('waypoint_nav') or {}
+        if int(wn.get('markers', 3)) <= 2:
+            ok = self._wp_go_to_marker2(context)
+            self._wp1_use_marker2_proxy = True
+            return ok
+        if not self._wp_go_to_marker2(context):
+            return False
+        if self._wp_align_retry(3, f'{context} (метка 3)') is None:
+            return False
+        run3_s = wn.get('marker3_run_seconds')
+        if run3_s is not None:
+            run3_s = float(run3_s)
+            stop_on_freeze = freeze_stop and bool(wn.get('exit_freeze_stop', True))
+            if stop_on_freeze:
+                self.log(f'Выход из локации: метка 3 — бегу {run3_s:g} с '
+                         '(остановлюсь раньше, если картинка встанет — это пролаг '
+                         'на выходе).')
+            else:
+                self.log(f'Выход из локации: метка 3 — бегу {run3_s:g} с '
+                         '(пролаг-стоп отключён для этого прохода — нужен '
+                         'гарантированный полный выход).')
+            self._wp_walk(3, f'К метке 3 ({run3_s:g} с)', run3_s, lambda fr: False,
+                          min_walk=0.0, read_distance=False, sprint=True,
+                          planned_timeout=True,
+                          stop_on_freeze=stop_on_freeze)
+        else:
+            close3_m = float(wn.get('close_distance_3_m', 15.0))
+            self._wp_walk(3, 'К метке 3 (до < 15 м)',
+                          float(cfg.get('return_walk_timeout_seconds', 45.0)),
+                          lambda fr: (self._wp_close_to_marker(fr, 3, close3_m)
+                                      or self._wp_reached_water(fr)))
+        self._wp1_use_marker2_proxy = True
+        return True
 
     def _after_victory(self) -> bool:
         """После победы в бою: хил и возврат к метке 2 (и к метке 3, если она есть)."""
@@ -2141,7 +2996,10 @@ class BossFarmBot:
                      f'(waypoint_nav.marker3_run_seconds) — потом новый цикл.')
             self._wp_walk(3, f'К метке 3 ({run3_s:g} с)', run3_s,
                           lambda fr: False, min_walk=0.0,
-                          read_distance=False, sprint=True)
+                          read_distance=False, sprint=True,
+                          planned_timeout=True,
+                          stop_on_freeze=bool(self.cfg.get('waypoint_nav', {}).get(
+                              'exit_freeze_stop', True)))
             # В начале нового цикла ① снова может сидеть под ② на компасе —
             # разрешаем наведение на ① по прокси-метке ② (как в 2-меточном
             # режиме), иначе поиск ① там надолго зависает.
@@ -2585,22 +3443,6 @@ class BossFarmBot:
                 next_tick = self.controls.active_time() + interval
                 continue
             time.sleep(min(0.01, max(0.0, deadline - now)))
-
-    def _wait_for_finish_prompt(self, max_seconds: float) -> bool:
-        """Stand at the loot spot and wait for «F Завершить», then press F.
-
-        In the recordings the prompt appears 2.7-5.0 s after the kill banner;
-        leaving the spot too early makes it disappear.  We therefore do not
-        start the return route until F has been pressed (or the timeout ends).
-        """
-        deadline = self.controls.active_time() + max(0.0, float(max_seconds))
-        while self.controls.active_time() < deadline:
-            self.controls.checkpoint(self.inputs)
-            if self._finish_seen:
-                return True
-            self._poll_finish()
-            time.sleep(0.01)
-        return self._finish_seen
 
     def _finish_tick(self):
         """Route callback: keep looking for F until it has been pressed."""
@@ -3294,7 +4136,7 @@ class BossFarmBot:
                     if self._goto_boss_from_marker(found):
                         return True
                     continue
-            except (StopRequested, FailSafeStop, FocusLost):
+            except (StopRequested, FailSafeStop, FocusLost, LadderClimbFailed, FellInPit):
                 raise
             except CharDeath as exc:
                 self.log(f'Восстановление: смерть ({exc}) — следующая попытка '
@@ -3324,7 +4166,7 @@ class BossFarmBot:
                     reason = 'бой после восстановления не завершён'
                     continue
                 return self._after_victory()
-            except (StopRequested, FailSafeStop, FocusLost):
+            except (StopRequested, FailSafeStop, FocusLost, LadderClimbFailed, FellInPit):
                 raise
             except CharDeath as exc:
                 self.log(f'Восстановление: смерть ({exc}) — возрождаюсь и пробую снова.')
@@ -3349,7 +4191,14 @@ class BossFarmBot:
             # (полоска босса → метка 1 → метка 2), см. _recover_to_boss.
             try:
                 done = self._cycle_waypoints(n)
-            except (StopRequested, FailSafeStop, FocusLost):
+            except FellInPit as exc:
+                self.log(f'Цикл {n}: упал с платформы ({exc}) — поднимаюсь по '
+                         'лестнице, чтобы не бегать внизу вслепую.')
+                if self._recover_from_pit('Падение с платформы'):
+                    self._wp1_use_marker2_proxy = True
+                    return self._recover_cycle('упал с платформы и поднялся по лестнице')
+                return False
+            except (StopRequested, FailSafeStop, FocusLost, LadderClimbFailed, FellInPit):
                 raise
             except CharDeath as exc:
                 self.log(f'Цикл {n}: персонаж погиб ({exc}) — вместо остановки '
@@ -3488,7 +4337,11 @@ class BossFarmBot:
                  f'YOLO={"да" if self.echo.model is not None else "нет"} | '
                  f'Death-детектор: шаблон (порог {self.death.threshold:.2f}), '
                  f'YOLO-fallback={"да" if self.death.model is not None else "нет"}')
-        if bool(self.startpoint_cfg.get('enabled', True)) and self.startpoint.has_refs():
+        if self.waypoints is not None:
+            # В режиме меток подтверждение исходной точки не используется:
+            # не грузим 19 SIFT-эталонов (≈2 с) без нужды (V23).
+            self.log('Детектор исходной точки: в режиме меток не нужен — не загружаю.')
+        elif bool(self.startpoint_cfg.get('enabled', True)) and self.startpoint.has_refs():
             self.log(f'Детектор исходной точки: {self.startpoint.ref_count()} эталонов, '
                      f'SIFT-порог {self.startpoint.threshold:.0f}.')
         else:
@@ -3500,8 +4353,10 @@ class BossFarmBot:
                 return 0
             self.log('СТАРТ!')
             cycle = 0
+            self._mark_kill()
             while not self.controls.stop_event.is_set():
                 cycle += 1
+                self._no_kill_guard(f'перед циклом {cycle}')
                 ok = self._cycle(cycle)
                 if not ok:
                     self.log('Цикл прерван. Все кнопки отпущены.')
@@ -3514,6 +4369,17 @@ class BossFarmBot:
         except StopRequested:
             self.log(f'Остановлено ({self.controls.stop_key.upper()}).')
             return 0
+        except FellInPit as exc:
+            self.log(f'ОСТАНОВКА: упал с платформы ({exc}), подъём по лестнице '
+                     'не завершён.')
+            return 3
+        except LadderClimbFailed as exc:
+            self.log('=' * 60)
+            self.log(f'ОСТАНОВКА: {exc}.')
+            self.log('Бот завершил работу. Скрины момента — в logs/ '
+                     '(nav_*_pit_detected.jpg, nav_*_pit_climb_failed*.jpg).')
+            self.log('=' * 60)
+            return 3
         except FailSafeStop as exc:
             self.log(f'Аварийная остановка: {exc}.')
             return 2
@@ -3670,6 +4536,7 @@ def main(argv=None) -> int:
     log = Logger(profile_root / 'logs' if profile_root is not None else None)
     try:
         cfg = load_config(config_path)
+        log.set_level((cfg.get('logging') or {}).get('level', 'normal'))
         if profile_root is not None:
             log(f'Профиль босса: {args.profile} ({profile_root})')
         log(f"Класс/стиль боя: {FIGHT_CLASSES.get(args.fight_class, 'Варвар')} ({args.fight_class})")
